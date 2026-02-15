@@ -1,0 +1,22 @@
+{
+  "name": "solbit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@9.0.0",
+  "workspaces": [
+    "packages/*",
+    "shared"
+  ],
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev:server": "pnpm --filter @solbit/server dev",
+    "dev:client": "pnpm --filter @solbit/client dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "node --experimental-strip-types --test tests/**/*.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "tsx": "^4.7.0"
+  }
+}
