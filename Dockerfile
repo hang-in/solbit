@@ -19,7 +19,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/client/node_modules ./packages/client/node_modules
 COPY --from=deps /app/packages/server/node_modules ./packages/server/node_modules
 COPY . .
-RUN pnpm build
+# Explicit build order to avoid race conditions
+RUN pnpm --filter @solbit/shared build
+RUN pnpm --filter @solbit/server build
+RUN pnpm --filter @solbit/client build
 # Prune dependencies for production server
 RUN pnpm deploy --filter=@solbit/server --prod /app/deploy/server
 
