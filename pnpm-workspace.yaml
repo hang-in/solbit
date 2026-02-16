@@ -1,3 +1,6 @@
 packages:
   - packages/*
   - shared
+
+deployOptions:
+  inject-workspace-packages: true
