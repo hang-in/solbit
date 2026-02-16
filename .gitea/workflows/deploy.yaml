@@ -1,4 +1,4 @@
-name: Deploy Solbit
+name: Deploy Solbit Project
 
 on:
   push:
