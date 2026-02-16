@@ -66,65 +66,76 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy via Docker Compose
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.0
         env:
           SERVER_IMAGE: ${{ needs.build-and-push.outputs.server_image }}
           CLIENT_IMAGE: ${{ needs.build-and-push.outputs.client_image }}
-        run: |
-          set -e
+          GITEA_ACTOR: ${{ gitea.actor }}
+          GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.KEY }}
+          port: ${{ secrets.PORT }}
+          envs: SERVER_IMAGE,CLIENT_IMAGE,GITEA_ACTOR,GIT_TOKEN
+          script: |
+            set -e
+            echo "🚀 Deploying Solbit via SSH..."
 
-          echo "🚀 Deploying Solbit..."
+            # Define deployment directory
+            # Use the SSH username for the home directory path
+            # assuming standard linux paths /home/username/projects/solbit
+            # or just use relative path from home ~
+            DEPLOY_DIR="~/projects/solbit"
+            mkdir -p "$DEPLOY_DIR"
+            cd "$DEPLOY_DIR"
 
-          # Define deployment directory
-          DEPLOY_DIR="/home/d9ng/projects/solbit"
-          mkdir -p "${DEPLOY_DIR}"
-          cd "${DEPLOY_DIR}"
+            # Extract Domain for Login
+            DOMAIN=$(echo "$SERVER_IMAGE" | cut -d'/' -f1)
 
-          # Extract Domain for Login
-          DOMAIN=$(echo "${SERVER_IMAGE}" | cut -d'/' -f1)
+            # Login to Registry
+            echo "$GIT_TOKEN" | docker login "$DOMAIN" -u "$GITEA_ACTOR" --password-stdin
 
-          # Login to Registry (on the runner/host)
-          echo "${{ secrets.GIT_TOKEN }}" | docker login "${DOMAIN}" -u ${{ gitea.actor }} --password-stdin
+            # Create docker-compose.yml
+            cat <<EOF > docker-compose.yml
+            services:
+              solbit-server:
+                container_name: solbit-server
+                image: $SERVER_IMAGE
+                restart: unless-stopped
+                environment:
+                  - PORT=3001
+                  - HOST=0.0.0.0
+                  - TZ=Asia/Seoul
+                networks:
+                  - solbit-net
 
-          # Create docker-compose.yml
-          cat <<EOF > docker-compose.yml
-          services:
-            solbit-server:
-              container_name: solbit-server
-              image: ${SERVER_IMAGE}
-              restart: unless-stopped
-              environment:
-                - PORT=3001
-                - HOST=0.0.0.0
-                - TZ=Asia/Seoul
-              networks:
-                - solbit-net
+              solbit-client:
+                container_name: solbit-client
+                image: $CLIENT_IMAGE
+                restart: unless-stopped
+                ports:
+                  - "5175:80"
+                depends_on:
+                  - solbit-server
+                networks:
+                  - solbit-net
 
-            solbit-client:
-              container_name: solbit-client
-              image: ${CLIENT_IMAGE}
-              restart: unless-stopped
-              ports:
-                - "5175:80"
-              depends_on:
-                - solbit-server
-              networks:
-                - solbit-net
+            networks:
+              solbit-net:
+                driver: bridge
+            EOF
 
-          networks:
-            solbit-net:
-              driver: bridge
-          EOF
+            # Pull and Restart
+            echo "⬇️  Pulling latest images..."
+            docker compose pull
 
-          # Pull and Restart
-          echo "⬇️  Pulling latest images..."
-          docker compose pull
+            echo "🚀 Starting services..."
+            docker compose up -d
 
-          echo "🚀 Starting services..."
-          docker compose up -d
+            echo "🧹 Pruning old images..."
+            docker image prune -f
 
-          echo "🧹 Pruning old images..."
-          docker image prune -f
-
-          echo "✅ Deployment successful!"
-          docker compose ps
+            echo "✅ Remote Deployment successful!"
+            docker compose ps
