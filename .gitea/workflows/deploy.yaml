@@ -66,6 +66,12 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
+      - name: Debug Network Connectivity
+        run: |
+          sudo apt-get update && sudo apt-get install -y netcat-openbsd
+          echo "Testing connectivity to ${{ secrets.HOST }}:${{ secrets.PORT }}..."
+          nc -zv ${{ secrets.HOST }} ${{ secrets.PORT }} || echo "Connection failed!"
+
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
         env:
