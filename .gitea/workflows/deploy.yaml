@@ -37,6 +37,16 @@ jobs:
           echo "HOST length: ${#HOST_VAL}"
           echo "PORT length: ${#PORT_VAL}"
 
+      - name: Manual SSH Debug (Verbose)
+        run: |
+          echo "Setting up SSH Key..."
+          mkdir -p ~/.ssh
+          echo "${{ secrets.KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+
+          echo "Attempting SSH connection with -vvv..."
+          ssh -vvv -o StrictHostKeyChecking=no -p 9208 d9ng@192.168.1.90 "echo 'SSH Connection Success'"
+
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
@@ -105,10 +115,10 @@ jobs:
           GITEA_ACTOR: ${{ gitea.actor }}
           GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
         with:
-          host: ${{ secrets.HOST }}
-          username: ${{ secrets.USERNAME }}
+          host: "192.168.1.90"
+          username: "d9ng"
           key: ${{ secrets.KEY }}
-          port: ${{ secrets.PORT }}
+          port: 9208
           command_timeout: 30m
           envs: SERVER_IMAGE,CLIENT_IMAGE,GITEA_ACTOR,GIT_TOKEN
           script: |
