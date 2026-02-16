@@ -67,7 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: catthehacker/ubuntu:act-latest
-      options: --network host
+      options: --add-host=host.docker.internal:host-gateway
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
@@ -77,7 +77,7 @@ jobs:
           GITEA_ACTOR: ${{ gitea.actor }}
           GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
         with:
-          host: "127.0.0.1"
+          host: "host.docker.internal"
           username: "d9ng"
           key: ${{ secrets.KEY }}
           port: 9208
@@ -85,7 +85,7 @@ jobs:
           envs: SERVER_IMAGE,CLIENT_IMAGE,GITEA_ACTOR,GIT_TOKEN
           script: |
             set -e
-            echo "🚀 Deploying Solbit via SSH (Host Network Mode)..."
+            echo "🚀 Deploying Solbit via SSH..."
 
             # Define deployment directory
             DEPLOY_DIR="$HOME/projects/solbit"
@@ -98,7 +98,7 @@ jobs:
             # Login to Registry
             echo "$GIT_TOKEN" | docker login "$DOMAIN" -u "$GITEA_ACTOR" --password-stdin
 
-            # Create docker-compose.yml
+            # Create docker-compose.yml (Left-aligned to prevent YAML syntax errors)
             cat <<EOF > docker-compose.yml
             services:
               solbit-server:
