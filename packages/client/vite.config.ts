@@ -26,7 +26,6 @@ export default defineConfig({
       { find: /^three$/, replacement: 'three/webgpu' },
       { find: 'three/addons/', replacement: 'three/examples/jsm/' }
     ]
-    ]
   },
   optimizeDeps: {
     include: ['socket.io-client', 'tweakpane'],
