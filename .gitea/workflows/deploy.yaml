@@ -66,20 +66,6 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
-      - name: Debug Network Connectivity
-        run: |
-          sudo apt-get update && sudo apt-get install -y netcat-openbsd iproute2
-          echo "Testing connectivity to ${{ secrets.HOST }}:${{ secrets.PORT }}..."
-          nc -zv ${{ secrets.HOST }} ${{ secrets.PORT }} || echo "Connection to HOST failed!"
-
-          echo "Scanning for Gateway IPs..."
-          # Try standardized Docker gateway IPs
-          for ip in $(ip route | grep default | awk '{print $3}') 172.17.0.1 172.18.0.1 172.19.0.1; do
-            echo "Trying Gateway: $ip"
-            nc -zv -w 2 $ip ${{ secrets.PORT }} && echo "SUCCESS: Found working gateway: $ip" && exit 0 || echo "Failed: $ip"
-          done
-          echo "All gateway attempts failed."
-
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
         env:
