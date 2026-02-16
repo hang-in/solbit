@@ -70,7 +70,13 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y netcat-openbsd
           echo "Testing connectivity to ${{ secrets.HOST }}:${{ secrets.PORT }}..."
-          nc -zv ${{ secrets.HOST }} ${{ secrets.PORT }} || echo "Connection failed!"
+          nc -zv ${{ secrets.HOST }} ${{ secrets.PORT }} || echo "Connection to HOST failed!"
+
+          echo "Finding Gateway IP (Host Internal IP)..."
+          GATEWAY_IP=$(ip route show | grep default | awk '{print $3}')
+          echo "Gateway IP: $GATEWAY_IP"
+          echo "Testing connectivity to Gateway: $GATEWAY_IP:${{ secrets.PORT }}..."
+          nc -zv $GATEWAY_IP ${{ secrets.PORT }} || echo "Connection to Gateway failed!"
 
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
