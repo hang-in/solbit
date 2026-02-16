@@ -1,4 +1,9 @@
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'url';
+import { dirname, resolve } from 'path';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 export default defineConfig({
   server: {
@@ -17,8 +22,10 @@ export default defineConfig({
   resolve: {
     dedupe: ['three', 'three/webgpu', 'three/tsl', 'three/examples/jsm', 'three/addons'],
     alias: [
+      { find: '@solbit/shared', replacement: resolve(__dirname, '../../shared/src/index.ts') },
       { find: /^three$/, replacement: 'three/webgpu' },
       { find: 'three/addons/', replacement: 'three/examples/jsm/' }
+    ]
     ]
   },
   optimizeDeps: {
