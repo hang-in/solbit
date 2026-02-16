@@ -129,7 +129,10 @@ jobs:
           echo "⬇️  Pulling latest images..."
           docker compose pull
 
-          echo "🚀 Starting services..."
+          echo "� Stopping existing services to clear ports..."
+          docker compose down --remove-orphans
+
+          echo "�🚀 Starting services..."
           docker compose up -d
 
           echo "🧹 Pruning old images..."
