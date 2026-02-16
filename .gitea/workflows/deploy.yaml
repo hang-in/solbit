@@ -78,6 +78,7 @@ jobs:
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.KEY }}
           port: ${{ secrets.PORT }}
+          command_timeout: 30m
           envs: SERVER_IMAGE,CLIENT_IMAGE,GITEA_ACTOR,GIT_TOKEN
           script: |
             set -e
