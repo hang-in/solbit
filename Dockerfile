@@ -19,6 +19,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/client/node_modules ./packages/client/node_modules
 COPY --from=deps /app/packages/server/node_modules ./packages/server/node_modules
 COPY . .
+# Remove any potential stale build artifacts from local environment
+RUN find . -name "*.tsbuildinfo" -type f -delete
 # Explicit build order to avoid race conditions
 RUN pnpm --filter @solbit/shared build
 RUN pnpm --filter @solbit/server build
