@@ -1,0 +1,420 @@
+import * as THREE from 'three';
+import { scaleOrbitRadiusPower } from '../entities/scale.js';
+
+function v3(v: any) {
+  return { x: Number(v?.x ?? 0), y: Number(v?.y ?? 0), z: Number(v?.z ?? 0) };
+}
+
+function isDebugFocusEnabled() {
+  const gv: any = globalThis as any;
+  return gv.__DEBUG_FOCUS__ !== undefined ? Boolean(gv.__DEBUG_FOCUS__) : false;
+}
+
+function debugFocusLog(payload: Record<string, any>) {
+  if (!isDebugFocusEnabled()) return;
+  console.log('[FOCUS DEBUG]', JSON.stringify(payload));
+}
+
+function computeUmbraAttenuation(params: {
+  sunPos: any;
+  occluderPos: any;
+  targetPos: any;
+  occluderRadius: number;
+}) {
+  const { sunPos, occluderPos, targetPos, occluderRadius } = params;
+  const ray = targetPos.clone().sub(sunPos);
+  const rayLenSq = ray.lengthSq();
+  if (rayLenSq < 1e-8) return 1.0;
+  const toOcc = occluderPos.clone().sub(sunPos);
+  const t = toOcc.dot(ray) / rayLenSq;
+  // Occluder must lie between sun and target to cast shadow on target.
+  if (t <= 0 || t >= 1) return 1.0;
+  const closest = sunPos.clone().add(ray.clone().multiplyScalar(t));
+  const d = occluderPos.distanceTo(closest);
+  // Soft penumbra-like falloff around Earth radius.
+  const hard = occluderRadius * 0.95;
+  const soft = occluderRadius * 1.35;
+  if (d <= hard) return 0.18;
+  if (d >= soft) return 1.0;
+  const k = (d - hard) / Math.max(1e-6, soft - hard);
+  return THREE.MathUtils.lerp(0.18, 1.0, k);
+}
+
+const THETA_MAX_FROM_BACK_DEG = 45;
+const THETA_MAX_FROM_BACK_RAD = THREE.MathUtils.degToRad(THETA_MAX_FROM_BACK_DEG);
+const DOT_MAX_FROM_BACK = -Math.cos(THETA_MAX_FROM_BACK_RAD);
+const PLANET_ROTATION_SCALE = 0.1;
+const MOON_SEMIMAJOR_METERS = 384_400_000;
+const MOON_TO_VENUS_EARTH_DISTANCE_RATIO = 108;
+
+export function registerSimulationTick(opts: {
+  engine: any;
+  sync: any;
+  sun: any;
+  planets: Map<string, any>;
+  state: any;
+  timeParams: any;
+  cineParams: any;
+  trailParams: any;
+  cameraParams: any;
+  frameParams: any;
+  getOrbitRatioNormalized: (name: string) => number;
+  getPlanetOrbitBoost: (name: string, orbitSpeedBoost: number) => number;
+  getOrbitDistanceMultiplier: (name: string, distanceScaleFactor: number) => number;
+  baseVisualRotation: number;
+  cameraController: any;
+  getFocusBodyRenderRadius: (bodyName: string) => number;
+  onUnfocus: () => void;
+  onFollowTargetUpdate?: () => void;
+  onRenderShaderPanel?: () => void;
+}) {
+  let visualEpochMs = opts.state.syncedTime;
+  let frames = 0;
+  let acc = 0;
+  let last = performance.now();
+  let renderFrameBlend = opts.frameParams.mode === 'galactic' ? 1 : 0;
+  let focusDebugFramesRemaining = 0;
+  let focusDebugBody = '';
+  let lastFocusSampleLogMs = -1e9;
+  const focusCameraEnabled = false;
+  let lastPlanetLightLogMs = -1e9;
+
+  const planetRawPositions = new Map<string, any>();
+
+  opts.engine.onTick((dt: number) => {
+    if (focusCameraEnabled) opts.cameraController.tickFocusGrace(dt);
+    const targetSyncedTime = opts.sync.getSyncedTime();
+    const deltaSimSeconds = Math.max(0, dt / 1000) * opts.engine.getTimeScale();
+    visualEpochMs += deltaSimSeconds * 1000;
+    visualEpochMs += (targetSyncedTime - visualEpochMs) * 0.02;
+
+    opts.state.syncedTime = visualEpochMs;
+    opts.state.syncedTimeStr = new Date(visualEpochMs).toISOString().replace('T', ' ').replace('Z', ' UTC');
+    opts.sun.setSyncedTime(visualEpochMs);
+
+    opts.sun.update(deltaSimSeconds, opts.getOrbitRatioNormalized('Sun') * opts.timeParams.orbitSpeedBoost, {
+      perspectiveBaseScale: opts.trailParams.perspectiveBaseScale,
+      perspectiveContrast: opts.trailParams.perspectiveContrast
+    });
+
+    const sunWorldPos = opts.sun.mesh.position.clone();
+    const blendK = 1 - Math.exp(-Math.max(0, dt) / 320);
+    const targetBlend = opts.frameParams.mode === 'galactic' ? 1 : 0;
+    renderFrameBlend = THREE.MathUtils.lerp(renderFrameBlend, targetBlend, blendK);
+    const sunRenderRaw = sunWorldPos.clone().multiplyScalar(renderFrameBlend);
+    opts.sun.mesh.position.copy(sunRenderRaw);
+    opts.sun.pushTrailPoint(sunRenderRaw);
+
+    const now = performance.now();
+    frames += 1;
+    acc += dt;
+    if (now - last > 500) {
+      opts.state.fps = Math.round((frames / acc) * 1000);
+      frames = 0;
+      acc = 0;
+      last = now;
+    }
+
+    const commonOrbitBoost = opts.timeParams.orbitVisibilityBoost * opts.timeParams.orbitSpeedBoost;
+    const planetParams = {
+      logScale: opts.cineParams.distanceScaleFactor,
+      sizeMult: opts.cineParams.baseSizeMultiplier,
+      sizePower: opts.cineParams.sizeCompressionPower,
+      orbitSpeedX: 1,
+      // Unified boost chain: rotation follows orbit speed changes.
+      rotationMult: opts.baseVisualRotation * commonOrbitBoost * PLANET_ROTATION_SCALE,
+      orbitVisibilityBoost: opts.timeParams.orbitVisibilityBoost,
+      trailCurvature: opts.trailParams.trailCurvature,
+      trailSunWeight: opts.trailParams.trailSunWeight,
+      trailOrbitBoost: opts.trailParams.trailOrbitBoost,
+      perspectiveContrast: opts.trailParams.perspectiveContrast,
+      perspectiveBaseScale: opts.trailParams.perspectiveBaseScale
+    };
+
+    // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
+    opts.planets.forEach((planet, name) => {
+      if (name === 'Moon') return;
+      planet.updateAtTime(visualEpochMs, sunRenderRaw, {
+        ...planetParams,
+        orbitProfileBoost: opts.getPlanetOrbitBoost(name, opts.timeParams.orbitSpeedBoost),
+        orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier(name, opts.cineParams.distanceScaleFactor)
+      });
+      planetRawPositions.set(name, planet.root.position.clone());
+    });
+
+    // Pass 2: Moon around Earth anchor.
+    const earthBody = opts.planets.get('Earth');
+    const moonBody = opts.planets.get('Moon');
+    const earthRaw = planetRawPositions.get('Earth');
+    if (earthBody && moonBody && earthRaw) {
+      const earthRenderRadius =
+        earthBody.getRenderRadius() * Math.max(0.1, earthBody.mesh?.scale?.x ?? 1);
+      const venusRaw = planetRawPositions.get('Venus');
+      const venusEarthDistance = venusRaw ? earthRaw.distanceTo(venusRaw) : 120;
+      const ratioDrivenRadius = venusEarthDistance / MOON_TO_VENUS_EARTH_DISTANCE_RATIO;
+      // Respect requested ratio, but keep Moon clearly separated at this cinematic scale.
+      const desiredMoonOrbitRadius = Math.max(ratioDrivenRadius, earthRenderRadius * 1.8);
+      const moonBaseRenderA = scaleOrbitRadiusPower(MOON_SEMIMAJOR_METERS, opts.cineParams.distanceScaleFactor);
+      const moonOrbitDistanceMultiplier = desiredMoonOrbitRadius / Math.max(moonBaseRenderA, 1e-6);
+      moonBody.updateAtTime(visualEpochMs, earthRaw, {
+        ...planetParams,
+        // Moon rotation is tidal-lock driven (setTidalLockTarget), not period-driven spin.
+        rotationMult: 0,
+        orbitProfileBoost: opts.getPlanetOrbitBoost('Moon', opts.timeParams.orbitSpeedBoost),
+        orbitDistanceMultiplier: moonOrbitDistanceMultiplier
+      });
+      // Tidal lock: keep the same lunar hemisphere facing Earth.
+      moonBody.setTidalLockTarget?.(earthRaw);
+      planetRawPositions.set('Moon', moonBody.root.position.clone());
+    }
+
+    const focusBodyName = 'Sun';
+    const focusRawPos = sunRenderRaw;
+    const originOffset = focusRawPos.clone().multiplyScalar(-1);
+
+    opts.sun.mesh.position.copy(sunRenderRaw.clone().sub(focusRawPos));
+    opts.sun.setTrailRenderOffset(originOffset);
+    opts.planets.forEach((planet, name) => {
+      const rawPos = planetRawPositions.get(name);
+      if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
+      planet.setTrailRenderOffset(originOffset);
+    });
+    const sunSceneWorldPos = opts.sun.mesh.getWorldPosition(new THREE.Vector3());
+    // Default: no eclipse shadow attenuation.
+    opts.planets.forEach((planet) => {
+      planet.setShadowAttenuation?.(1.0);
+    });
+    // Moon eclipse from Earth shadow (cheap geometric approximation).
+    const earthForShadow = opts.planets.get('Earth');
+    const moonForShadow = opts.planets.get('Moon');
+    if (earthForShadow && moonForShadow) {
+      const earthPos = earthForShadow.root.getWorldPosition(new THREE.Vector3());
+      const moonPos = moonForShadow.root.getWorldPosition(new THREE.Vector3());
+      const earthRenderRadius = earthForShadow.getRenderRadius() * Math.max(0.1, earthForShadow.mesh?.scale?.x ?? 1);
+      const atten = computeUmbraAttenuation({
+        sunPos: sunSceneWorldPos,
+        occluderPos: earthPos,
+        targetPos: moonPos,
+        occluderRadius: earthRenderRadius
+      });
+      moonForShadow.setShadowAttenuation?.(atten);
+    }
+    opts.planets.forEach((planet) => {
+      planet.setSunWorldPosition?.(sunSceneWorldPos);
+    });
+    const cameraWorldPos = opts.engine.getCamera()?.getWorldPosition?.(new THREE.Vector3()) ?? opts.engine.getCamera()?.position;
+    if (cameraWorldPos) {
+      opts.planets.forEach((planet) => {
+        planet.setCameraWorldPosition?.(cameraWorldPos);
+      });
+    }
+    const gv: any = globalThis as any;
+    if (gv.__DEBUG_PLANET_LIGHT__ && performance.now() - lastPlanetLightLogMs >= 1000) {
+      const earth = opts.planets.get('Earth') as any;
+      const earthUniforms = earth?.mesh?.material?.userData?.uniforms;
+      const earthSunUniform = earthUniforms?.uSunWorldPos?.value;
+      const earthDebugNdotl = earthUniforms?.uDebugNdotl?.value;
+      const shaderHookAttached = Boolean(earthUniforms?.uSunWorldPos);
+      console.log(
+        '[PLANET LIGHT]',
+        JSON.stringify({
+          tag: 'sunWorldUniformSample',
+          sunWorldPos: v3(sunSceneWorldPos),
+          isZero: sunSceneWorldPos.lengthSq() < 1e-12,
+          planetsUpdated: opts.planets.size,
+          shaderHookAttached,
+          note: shaderHookAttached
+            ? 'planet shader uniforms active'
+            : 'planet shader uniforms missing',
+          earthUniforms: earthUniforms
+            ? {
+                uSunWorldPos: v3(earthSunUniform),
+                uDebugNdotl: Number(earthDebugNdotl ?? 0)
+              }
+            : null
+        })
+      );
+      lastPlanetLightLogMs = performance.now();
+    }
+
+    if (focusCameraEnabled && opts.cameraController.getPendingFocus()) {
+      const focusRadius = Math.max(1, opts.getFocusBodyRenderRadius(focusBodyName));
+      const controls: any = (opts.engine as any).getControls?.();
+      const dNowBefore =
+        opts.engine.getCamera()?.position?.distanceTo?.(controls?.target ?? new THREE.Vector3(0, 0, 0)) ?? null;
+      debugFocusLog({
+        tag: 'focusCapturePreApply',
+        bodyName: focusBodyName,
+        P: v3(new THREE.Vector3(0, 0, 0)),
+        S: v3(opts.sun.mesh.position),
+        coords: 'focus-relative render',
+        focusRadius,
+        dNow: dNowBefore,
+        controls: controls ? {
+          target: v3(controls.target),
+          minDistance: controls.minDistance,
+          maxDistance: controls.maxDistance,
+          minAzimuth: controls.minAzimuthAngle,
+          maxAzimuth: controls.maxAzimuthAngle,
+          minPolar: controls.minPolarAngle,
+          maxPolar: controls.maxPolarAngle
+        } : null
+      });
+      opts.cameraController.applyPendingFocus({
+        camera: opts.engine.getCamera(),
+        controls,
+        sunPos: opts.sun.mesh.position.clone(),
+        focusRadius,
+        animateTo: (pos: any, target: any, durationMs: number) => (opts.engine as any).animateCameraTo(pos, target, durationMs)
+      });
+
+      const cameraObj = opts.engine.getCamera();
+      const target = controls?.target ?? new THREE.Vector3(0, 0, 0);
+      const dNow = cameraObj.position.distanceTo(target);
+      const P_focusRelative = new THREE.Vector3(0, 0, 0);
+      const S_focusRelative = opts.sun.mesh.position.clone();
+      const planetToSun = S_focusRelative.clone().sub(P_focusRelative).normalize();
+      const camPosWanted = P_focusRelative.clone().sub(planetToSun.clone().multiplyScalar(dNow));
+      const dotWanted = THREE.MathUtils.clamp(
+        camPosWanted.clone().sub(P_focusRelative).normalize().dot(planetToSun),
+        -1,
+        1
+      );
+      const focusedPlanet = focusBodyName === 'Sun' ? null : opts.planets.get(focusBodyName);
+      const P_world =
+        focusBodyName === 'Sun'
+          ? sunWorldPos.clone()
+          : (focusedPlanet?.root?.position?.clone?.() ?? focusRawPos.clone());
+      const S_world = sunWorldPos.clone();
+      const P_render = focusRawPos.clone();
+      const S_render = sunRenderRaw.clone();
+
+      debugFocusLog({
+        tag: 'focusEntryCoords',
+        focusBodyName,
+        P_world: v3(P_world),
+        P_render: v3(P_render),
+        P_focusRelative: v3(P_focusRelative),
+        S_world: v3(S_world),
+        S_render: v3(S_render),
+        S_focusRelative: v3(S_focusRelative),
+        camera_position_world: v3(cameraObj.position),
+        camera_position_render: v3(cameraObj.position),
+        controls_target: controls?.target ? v3(controls.target) : null,
+        mathCheck: {
+          planetToSun: v3(planetToSun),
+          camPosWanted: v3(camPosWanted),
+          dotWanted
+        }
+      });
+      focusDebugFramesRemaining = 3;
+      focusDebugBody = focusBodyName;
+    }
+
+    if (focusCameraEnabled && opts.cameraController.mode === 'focus') {
+      const controls: any = (opts.engine as any).getControls?.();
+      const target = controls?.target ?? new THREE.Vector3(0, 0, 0);
+      const cameraObj = opts.engine.getCamera();
+      const focusGraceMs = opts.cameraController.getFocusGraceMs?.() ?? 0;
+      const isAnimating = Boolean((opts.engine as any).isCameraAnimating?.());
+      const P = target.clone();
+      const S = opts.sun.mesh.position.clone();
+      opts.cameraController.captureFocusInputState?.(controls);
+      let cameraPos = cameraObj.position.clone();
+
+      const planetToSunDir = S.clone().sub(P).normalize();
+      const up = new THREE.Vector3(0, 1, 0);
+      const backDir = planetToSunDir.clone().multiplyScalar(-1);
+      let right = new THREE.Vector3().crossVectors(up, backDir);
+      if (right.lengthSq() < 1e-8) right = new THREE.Vector3(1, 0, 0);
+      else right.normalize();
+
+      const orbit = opts.cameraController.getFocusOrbitState?.() ?? {
+        phi: 0,
+        d: cameraPos.distanceTo(P),
+        phiMax: THETA_MAX_FROM_BACK_RAD,
+        dMin: Number.isFinite(controls?.minDistance) ? controls.minDistance : 0,
+        dMax: Number.isFinite(controls?.maxDistance) ? controls.maxDistance : Number.POSITIVE_INFINITY
+      };
+      const phi = THREE.MathUtils.clamp(orbit.phi, -orbit.phiMax, orbit.phiMax);
+      const d = THREE.MathUtils.clamp(orbit.d, orbit.dMin, orbit.dMax);
+      const viewDirWanted = backDir
+        .clone()
+        .multiplyScalar(Math.cos(phi))
+        .add(right.clone().multiplyScalar(Math.sin(phi)))
+        .normalize();
+      cameraPos = P.clone().add(viewDirWanted.multiplyScalar(d));
+      cameraObj.position.copy(cameraPos);
+      if (cameraObj?.up?.set) cameraObj.up.set(0, 1, 0);
+      if (controls) {
+        controls.target.copy(P);
+        controls.update();
+      }
+
+      const planetToCameraDir = cameraPos.clone().sub(P).normalize();
+      const dot = THREE.MathUtils.clamp(planetToCameraDir.dot(planetToSunDir), -1, 1);
+      const angleDeg = Math.acos(dot) * (180 / Math.PI);
+      if (isDebugFocusEnabled() && performance.now() - lastFocusSampleLogMs >= 1000) {
+        debugFocusLog({
+          tag: 'focusLiveSample',
+          focusBodyName: opts.cameraController.focusBodyName,
+          coords: 'focus-relative render',
+          dot,
+          angleDeg,
+          phi,
+          d,
+          dotMax: DOT_MAX_FROM_BACK,
+          planetToSun: v3(planetToSunDir),
+          cameraPos: v3(cameraPos)
+        });
+        lastFocusSampleLogMs = performance.now();
+      }
+
+      const dNow = cameraObj.position.distanceTo(target);
+
+      // Runtime per-frame focus logs intentionally removed to avoid console noise.
+      if (focusGraceMs <= 0 && !isAnimating && opts.cameraController.shouldUnfocus(opts.engine.getCamera().position, target)) {
+        debugFocusLog({
+          tag: 'zoomOutToUnfocus',
+          bodyName: opts.cameraController.focusBodyName,
+          dNow,
+          reason: 'dNow > dUnfocus'
+        });
+        opts.onUnfocus();
+      }
+
+      if (focusDebugFramesRemaining > 0 && focusDebugBody === opts.cameraController.focusBodyName) {
+        const scene = opts.engine.getScene();
+        const sunParentWorldQ = new THREE.Quaternion();
+        opts.sun.mesh.parent?.getWorldQuaternion?.(sunParentWorldQ);
+        debugFocusLog({
+          tag: 'focusCoordsFrame',
+          focusBodyName: opts.cameraController.focusBodyName,
+          sampleIndex: 4 - focusDebugFramesRemaining,
+          S_focusRelative: v3(opts.sun.mesh.position),
+          rootSceneRotation: v3(scene?.rotation),
+          solarSystemRootRotation: v3(scene?.rotation),
+          sunParentWorldQuaternion: {
+            x: Number(sunParentWorldQ.x),
+            y: Number(sunParentWorldQ.y),
+            z: Number(sunParentWorldQ.z),
+            w: Number(sunParentWorldQ.w)
+          }
+        });
+        focusDebugFramesRemaining -= 1;
+      }
+    }
+
+    if (
+      opts.cameraController.mode === 'global' &&
+      (opts.frameParams.mode === 'galactic' || opts.cameraParams.lockSunCenter)
+    ) {
+      if ((opts.engine as any).getFollowTarget?.() !== opts.sun.mesh) opts.engine.setFollowTarget(opts.sun.mesh);
+    } else if ((opts.engine as any).getFollowTarget?.()) {
+      opts.engine.setFollowTarget(null);
+    }
+
+    if (opts.onFollowTargetUpdate) opts.onFollowTargetUpdate();
+    if (opts.onRenderShaderPanel) opts.onRenderShaderPanel();
+  });
+}

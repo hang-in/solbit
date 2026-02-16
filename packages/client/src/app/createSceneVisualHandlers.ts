@@ -1,0 +1,61 @@
+import { ORBITAL_DATA } from '@solbit/shared';
+import { scaleOrbitRadiusPower } from '../entities/scale.js';
+import { PHYSICAL_RADII_METERS, computeSunVisualRadius, getAdaptiveTrailLength } from './visualMath.js';
+
+export function createSceneVisualHandlers(opts: {
+  engine: any;
+  sun: any;
+  planets: () => Map<string, any>;
+  cineParams: any;
+  timeParams: any;
+  frameParams: any;
+}) {
+  const GALACTIC_TRAIL_SCALE_OVERRIDE: Record<string, number> = {
+    Saturn: 12,
+    Uranus: 12,
+    Neptune: 12,
+    Pluto: 25
+  };
+  const getEffectiveTrailLength = () =>
+    opts.frameParams?.mode === 'galactic' ? opts.cineParams.trailLength * 0.5 : opts.cineParams.trailLength;
+
+  const updateCameraBounds = () => {
+    const controls: any = (opts.engine as any).getControls?.();
+    const cam: any = opts.engine.getCamera();
+    const neptuneOrbit = scaleOrbitRadiusPower(ORBITAL_DATA.Neptune.a * 149_597_870_700, opts.cineParams.distanceScaleFactor);
+    if (controls) {
+      controls.minDistance = 0.05;
+      controls.maxDistance = Math.max(4000, neptuneOrbit * 4.5);
+    }
+    cam.far = Math.max(250000, Math.max(4000, neptuneOrbit * 4.5) * 2.5);
+    cam.updateProjectionMatrix();
+  };
+
+  const applySunVisualScale = () => {
+    const targetSunRadius = computeSunVisualRadius({
+      earthRadiusMeters: PHYSICAL_RADII_METERS.Earth,
+      sizeCompressionPower: opts.cineParams.sizeCompressionPower,
+      baseSizeMultiplier: opts.cineParams.baseSizeMultiplier,
+      sunSizeScale: opts.cineParams.sunSizeScale
+    });
+    const sunBaseRadiusAtSceneScale = 6.9634e8 * opts.engine.getSceneScale();
+    opts.sun.setSizeBoost(targetSunRadius / Math.max(1e-9, sunBaseRadiusAtSceneScale));
+    updateCameraBounds();
+  };
+
+  const applyAdaptiveTrailLengths = () => {
+    if (!opts.cineParams.trail) return;
+    const effectiveTrailLength = getEffectiveTrailLength();
+    opts.planets().forEach((p, name) => {
+      p.setTrailLength(
+        opts.engine.getScene(),
+        getAdaptiveTrailLength(name, effectiveTrailLength, opts.timeParams.orbitSpeedBoost, {
+          trailScaleOverride: opts.frameParams?.mode === 'galactic' ? GALACTIC_TRAIL_SCALE_OVERRIDE : undefined
+        })
+      );
+    });
+    opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(effectiveTrailLength)));
+  };
+
+  return { updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths };
+}

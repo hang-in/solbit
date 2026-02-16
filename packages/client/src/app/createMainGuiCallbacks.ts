@@ -1,0 +1,84 @@
+import { formatScaleInfo, galacticRadiusScaleToRadius, galacticSpeedScaleToBoost, worldScaleToUnitsPerMeter } from '../config/cinematic.js';
+import { PHYSICAL_RADII_METERS, getAdaptiveTrailLength, getSyntheticRadiusMeters } from './visualMath.js';
+
+export function createMainGuiCallbacks(opts: {
+  engine: any;
+  sun: any;
+  planets: () => Map<string, any>;
+  state: any;
+  timeParams: any;
+  cineParams: any;
+  frameParams: any;
+  galacticParams: any;
+  baseVisualRotation: number;
+  updateCameraBounds: () => void;
+  applySunVisualScale: () => void;
+  applyAdaptiveTrailLengths: () => void;
+  resetAllTrails: () => void;
+  toggleFrameMode: () => void;
+  setFrameMode: (mode: 'cinematic' | 'galactic') => void;
+}) {
+  const GALACTIC_TRAIL_SCALE_OVERRIDE: Record<string, number> = {
+    Saturn: 12,
+    Uranus: 12,
+    Neptune: 12,
+    Pluto: 25
+  };
+  const getEffectiveTrailLength = () =>
+    opts.frameParams?.mode === 'galactic' ? opts.cineParams.trailLength * 0.5 : opts.cineParams.trailLength;
+
+  return {
+    onTimeScaleChanged: (v: number) => {
+      opts.engine.setTimeScale(v);
+      opts.state.timeScaleX = v;
+      opts.state.timeScaleUI = v;
+    },
+    onWorldScaleChanged: (v: number) => {
+      const unitsPerMeter = worldScaleToUnitsPerMeter(v);
+      opts.state.sceneScale = unitsPerMeter;
+      opts.engine.setSceneScale(unitsPerMeter);
+      opts.sun.setSceneScale(unitsPerMeter);
+      opts.applySunVisualScale();
+      opts.planets().forEach((p) => p.setSceneScale(unitsPerMeter));
+      opts.state.sceneScaleInfo = formatScaleInfo(unitsPerMeter);
+      const ft: any = (opts.engine as any).getFollowTarget?.();
+      if (ft) (opts.engine as any).setFollowTarget(ft);
+    },
+    onDistanceScaleChanged: () => opts.updateCameraBounds(),
+    onSizePowerChanged: (v: number) => {
+      opts.planets().forEach((p, name) => p.setRadiusMeters(getSyntheticRadiusMeters(name, PHYSICAL_RADII_METERS.Earth, v)));
+      opts.applySunVisualScale();
+    },
+    onBaseSizeChanged: () => opts.applySunVisualScale(),
+    onSunScaleChanged: () => opts.applySunVisualScale(),
+    onTrailToggle: (enabled: boolean) => {
+      if (enabled) opts.sun.enableTrail(opts.engine.getScene(), Math.max(64, Math.floor(getEffectiveTrailLength())));
+      else opts.sun.disableTrail(opts.engine.getScene());
+      opts.planets().forEach((p) => {
+        if (enabled) {
+          p.enableTrail(
+            opts.engine.getScene(),
+            getAdaptiveTrailLength(p.name, getEffectiveTrailLength(), opts.timeParams.orbitSpeedBoost, {
+              trailScaleOverride: opts.frameParams?.mode === 'galactic' ? GALACTIC_TRAIL_SCALE_OVERRIDE : undefined
+            })
+          );
+        }
+        else p.disableTrail(opts.engine.getScene());
+      });
+    },
+    onTrailLengthChanged: (v: number) => {
+      const effective = opts.frameParams?.mode === 'galactic' ? v * 0.5 : v;
+      opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(effective)));
+      opts.applyAdaptiveTrailLengths();
+    },
+    onOrbitSpeedChanged: () => opts.applyAdaptiveTrailLengths(),
+    onRotationSpeedChanged: (v: number) => opts.sun.setRotationMultiplier(opts.baseVisualRotation * v),
+    onGalacticEnabled: (enabled: boolean) => {
+      opts.setFrameMode(enabled ? 'galactic' : 'cinematic');
+    },
+    onGalacticSpeed: (v: number) => opts.sun.setGalacticParams({ speedBoost: galacticSpeedScaleToBoost(v) }),
+    onGalacticRadius: (v: number) => opts.sun.setGalacticParams({ radiusScale: galacticRadiusScaleToRadius(v) }),
+    onGalacticTilt: (v: number) => opts.sun.setGalacticParams({ tiltDeg: v }),
+    onToggleFrame: () => opts.toggleFrameMode()
+  };
+}

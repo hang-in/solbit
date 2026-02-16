@@ -1,12 +1,18 @@
 import * as THREE from 'three';
-import { LineBasicNodeMaterial } from 'three/webgpu';
-import { attribute, vec3 } from 'three/tsl';
 import { PlanetElements, getOrbitPosition, EPOCH_MS } from '@solbit/shared';
 import { scaleOrbitPositionLog } from './scale.js';
 import { shrinkWorldUnits } from '../config/cinematic.js';
+import { createPlanetMaterial as createGenericPlanetMaterial } from '../shaders/planets/createPlanetMaterial.js';
+import { createEarthMaterial } from '../shaders/planets/earth.shader.js';
+import { createMarsMaterial } from '../shaders/planets/mars.shader.js';
+import { PlanetTrailController } from './planet/PlanetTrailController.js';
+import { EarthLayers } from './planet/EarthLayers.js';
+import { SaturnRings } from './planet/SaturnRings.js';
 
 export class Planet {
   root: any;
+  private tiltPivot: any;
+  private spinPivot: any;
   mesh: any;
   private material: any;
   private baseColorVec: any;
@@ -22,21 +28,18 @@ export class Planet {
   private lastSizePower = -1;
   private orbitSpeedX = 1;
   private rotationMult = 1;
-  private trailEnabled = false;
-  private trailGeom: any;
-  private trailLine: any;
-  private trailPositions: Float32Array | null = null;
-  private trailAlpha: Float32Array | null = null;
-  private trailMax = 0;
-  private trailCount = 0;
-  private trailColor = 0xffffff;
-  private trailOpacity = 0.6;
+  private trail = new PlanetTrailController();
   private orbitVisibilityBoost = 8;
   private trailCurvature = 0.45;
   private perspectiveContrast = 0.25;
   private baseColor = 0xffffff;
   private currentVisualScale = 1;
   private bloomIsolation = false;
+  private static textureLoader: any = null;
+  private static albedoCache = new Map<string, any>();
+  private axisLine: any = null;
+  private earthLayers: EarthLayers | null = null;
+  private saturnRings: SaturnRings | null = null;
 
   constructor(name: string, elements: PlanetElements, radiusMeters: number, color: number, sceneScale = 1) {
     this.name = name;
@@ -47,24 +50,172 @@ export class Planet {
     this.baseColorVec = new THREE.Color(color);
     this.radius = Math.sqrt(radiusMeters) * 1;
     const geo = new THREE.SphereGeometry(this.radius, 32, 32);
-    this.material = new THREE.MeshStandardMaterial({
-      color,
-      emissive: new THREE.Color(color),
-      emissiveIntensity: 1.25,
-      roughness: 1,
-      metalness: 0
-    });
+    this.material = this.createPlanetMaterial(name, color);
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.name = name;
     this.mesh.userData.planet = this;
+    this.tiltPivot = new THREE.Object3D();
+    this.spinPivot = new THREE.Object3D();
+    this.tiltPivot.add(this.spinPivot);
+    this.spinPivot.add(this.mesh);
     this.root = new THREE.Object3D();
-    this.root.add(this.mesh);
+    this.root.add(this.tiltPivot);
     this.applyAxialTilt();
+    this.createAxisLine();
+    if (this.name === 'Earth') {
+      this.earthLayers = new EarthLayers(this.radius, (path: string) => this.getAlbedoTexture(path));
+      this.tiltPivot.add(this.earthLayers.root);
+    }
+    if (this.name === 'Saturn') {
+      this.saturnRings = new SaturnRings(this.radius);
+      this.tiltPivot.add(this.saturnRings.root);
+    }
   }
 
   private applyAxialTilt() {
+    const localUp = new THREE.Vector3(0, 1, 0);
+    const i = this.elements.i ?? 0;
+    const w = this.elements.w ?? 0;
     const tiltRad = THREE.MathUtils.degToRad(this.elements.axialTilt ?? 0);
-    this.mesh.rotation.z = tiltRad;
+
+    // Orbit frame used by getOrbitPosition(): world = Rx(i) * Rz(w) * orbital
+    // Build a per-planet spin axis by tilting the orbital normal toward periapsis direction.
+    const orbitNormal = new THREE.Vector3(0, -Math.sin(i), Math.cos(i)).normalize();
+    const periDir = new THREE.Vector3(
+      Math.cos(w),
+      Math.sin(w) * Math.cos(i),
+      Math.sin(w) * Math.sin(i)
+    ).normalize();
+
+    const axisWorld = orbitNormal
+      .clone()
+      .multiplyScalar(Math.cos(tiltRad))
+      .add(periDir.clone().multiplyScalar(Math.sin(tiltRad)));
+
+    if (axisWorld.lengthSq() < 1e-12) {
+      this.tiltPivot.quaternion.identity();
+      return;
+    }
+    axisWorld.normalize();
+    this.tiltPivot.quaternion.setFromUnitVectors(localUp, axisWorld);
+  }
+
+  private createAxisLine() {
+    const positions = new Float32Array([
+      0, 1.0, 0,   0, 1.45, 0,
+      0, -1.0, 0,  0, -1.45, 0
+    ]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x8fd6ff,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: true
+    });
+    const line = new THREE.LineSegments(geo, mat);
+    line.renderOrder = 7;
+    line.visible = false;
+    this.axisLine = line;
+    this.tiltPivot.add(line);
+    this.updateAxisLineScale();
+  }
+
+  private updateAxisLineScale() {
+    if (!this.axisLine) return;
+    const scale = Math.max(0.1, this.mesh?.scale?.x ?? 1);
+    const axisScale = Math.max(1e-6, this.radius * scale);
+    this.axisLine.scale.setScalar(axisScale);
+  }
+
+  private getAlbedoTexture(path: string) {
+    const hit = Planet.albedoCache.get(path);
+    if (hit) return hit;
+    if (!Planet.textureLoader) Planet.textureLoader = new THREE.TextureLoader();
+    const tex = Planet.textureLoader.load(path);
+    if ((THREE as any).SRGBColorSpace) {
+      (tex as any).colorSpace = (THREE as any).SRGBColorSpace;
+    }
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    Planet.albedoCache.set(path, tex);
+    return tex;
+  }
+
+  private createPlanetMaterial(name: string, color: number) {
+    const sunDirection = new THREE.Vector3(0, 0, 1);
+    const sunColor = new THREE.Color(0xffffff);
+    const albedoPathByPlanet: Record<string, string> = {
+      Moon: '/textures/planets/moon/albedo.jpg',
+      Mercury: '/textures/planets/mercury/albedo.jpg',
+      Venus: '/textures/planets/venus/albedo.jpg',
+      Earth: '/textures/planets/earth/albedo.jpg',
+      Mars: '/textures/planets/mars/albedo.jpg',
+      Jupiter: '/textures/planets/jupiter/albedo.jpg',
+      Saturn: '/textures/planets/saturn/albedo.jpg',
+      Uranus: '/textures/planets/uranus/albedo.jpg',
+      Neptune: '/textures/planets/neptune/albedo.jpg'
+    };
+    const albedoPath = albedoPathByPlanet[name];
+    const albedoMap = albedoPath ? this.getAlbedoTexture(albedoPath) : undefined;
+    if (name === 'Earth') {
+      return createEarthMaterial({
+        albedoMap,
+        sunDirection,
+        sunColor,
+        roughness: 0.92,
+        metalness: 0.0,
+        albedoTint: 0xffffff
+      });
+    }
+    if (name === 'Mars') {
+      return createMarsMaterial({
+        albedoMap,
+        sunDirection,
+        sunColor,
+        roughness: 0.96,
+        metalness: 0.0,
+        albedoTint: 0xffffff
+      });
+    }
+    return createGenericPlanetMaterial({
+      albedoMap,
+      sunDirection,
+      sunColor,
+      roughness: 1.0,
+      metalness: 0.0,
+      albedoTint: albedoMap ? 0xffffff : color
+    });
+  }
+
+  setSunWorldPosition(sunWorldPos: any) {
+    const userData = (this.material as any)?.userData;
+    userData?.setSunWorldPos?.(sunWorldPos);
+    userData?.setDebugNdotl?.(Boolean((globalThis as any).__DEBUG_PLANET_NDOTL__));
+    this.earthLayers?.setSunWorldPosition(sunWorldPos);
+    this.saturnRings?.setSunWorldPosition(sunWorldPos);
+  }
+
+  setShadowAttenuation(atten: number) {
+    const userData = (this.material as any)?.userData;
+    userData?.setShadowAttenuation?.(atten);
+  }
+
+  setCameraWorldPosition(cameraWorldPos: any) {
+    this.earthLayers?.setCameraWorldPosition(cameraWorldPos);
+    this.saturnRings?.setCameraWorldPosition(cameraWorldPos);
+  }
+
+  setTidalLockTarget(targetWorldPos: any) {
+    if (!targetWorldPos || !this.root || !this.tiltPivot || !this.spinPivot) return;
+    const dirWorld = targetWorldPos.clone().sub(this.root.position);
+    if (dirWorld.lengthSq() < 1e-12) return;
+    const tiltWorldQ = new THREE.Quaternion();
+    this.tiltPivot.getWorldQuaternion(tiltWorldQ);
+    const dirTiltLocal = dirWorld.clone().applyQuaternion(tiltWorldQ.clone().invert()).normalize();
+    // +Z forward convention for sphere UV; if opposite-facing texture is preferred add +Math.PI.
+    const yaw = Math.atan2(dirTiltLocal.x, dirTiltLocal.z);
+    this.spinPivot.rotation.y = yaw;
   }
 
   private ensureRadius() {
@@ -77,6 +228,9 @@ export class Planet {
       this.radius = targetRadius;
       this.mesh.geometry.dispose();
       this.mesh.geometry = new THREE.SphereGeometry(this.radius, 32, 32);
+      this.earthLayers?.updateRadius(this.radius);
+      this.saturnRings?.updateRadius(this.radius);
+      this.updateAxisLineScale();
       this.lastSizeMultiplier = this.sizeMultiplier;
       this.lastSizePower = this.sizeCompressionPower;
     }
@@ -99,6 +253,7 @@ export class Planet {
       trailOrbitBoost?: number;
       perspectiveContrast?: number;
       perspectiveBaseScale?: number;
+      deferTrailUpdate?: boolean;
     }
   ) {
     if (opts) {
@@ -127,11 +282,13 @@ export class Planet {
     const periodH = Math.abs(this.elements.rotationPeriod ?? 0);
     if (periodH > 0) {
       const angle = (epochMs * 2 * Math.PI) / (periodH * 3600 * 1000) * this.rotationMult * Math.sign(this.elements.rotationPeriod ?? 1);
-      this.mesh.rotation.y = angle;
+      this.spinPivot.rotation.y = angle;
+      this.earthLayers?.updateSpin(angle);
     }
-    if (this.trailEnabled) {
+    this.saturnRings?.setTime(epochMs * 0.001);
+    if (!opts?.deferTrailUpdate && this.trail.isEnabled) {
       const trailPoint = this.root.position.clone();
-      this.updateTrail(trailPoint);
+      this.trail.update(trailPoint);
     }
   }
 
@@ -159,88 +316,25 @@ export class Planet {
   getRenderRadius() { return this.radius; }
 
   enableTrail(scene: any, maxPoints = 256, color?: number, opacity = 0.6) {
-    if (this.trailEnabled) return;
-    this.trailEnabled = true;
-    this.trailMax = maxPoints;
-    this.trailColor = color ?? this.baseColor;
-    this.trailOpacity = opacity;
-    this.trailPositions = new Float32Array(maxPoints * 3);
-    this.trailAlpha = new Float32Array(maxPoints);
-    this.trailGeom = new THREE.BufferGeometry();
-    const posAttr = new THREE.BufferAttribute(this.trailPositions, 3);
-    posAttr.setUsage((THREE as any).DynamicDrawUsage ?? 35048);
-    this.trailGeom.setAttribute('position', posAttr);
-    const alphaAttr = new THREE.BufferAttribute(this.trailAlpha, 1);
-    alphaAttr.setUsage((THREE as any).DynamicDrawUsage ?? 35048);
-    this.trailGeom.setAttribute('trailAlpha', alphaAttr);
-    this.trailGeom.setIndex(null);
-    this.trailGeom.setDrawRange(0, 0);
-    const c = new THREE.Color(this.trailColor);
-    const mat = new LineBasicNodeMaterial({
-      transparent: true,
-      opacity: THREE.MathUtils.clamp(this.trailOpacity, 0.45, 0.95),
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    } as any);
-    (mat as any).colorNode = vec3(
-      Math.max(0.18, c.r * 0.78),
-      Math.max(0.18, c.g * 0.78),
-      Math.max(0.18, c.b * 0.78)
-    );
-    (mat as any).opacityNode = attribute('trailAlpha', 'float');
-    this.trailLine = new THREE.Line(this.trailGeom, mat);
-    this.trailLine.frustumCulled = false;
-    scene.add(this.trailLine);
-    this.trailCount = 0;
+    this.trail.enable(scene, maxPoints, color ?? this.baseColor, opacity);
   }
 
   disableTrail(scene: any) {
-    if (!this.trailEnabled) return;
-    scene.remove(this.trailLine);
-    this.trailGeom.dispose();
-    (this.trailLine.material as any).dispose?.();
-    this.trailEnabled = false;
-    this.trailPositions = null as any;
-    this.trailAlpha = null as any;
-    this.trailGeom = null;
-    this.trailLine = null;
-    this.trailCount = 0;
+    this.trail.disable(scene);
   }
 
   setTrailLength(scene: any, maxPoints: number) {
-    const nextMax = Math.max(32, Math.floor(maxPoints));
-    if (!this.trailEnabled) {
-      this.trailMax = nextMax;
-      return;
-    }
-    this.disableTrail(scene);
-    this.enableTrail(scene, nextMax, this.trailColor, this.trailOpacity);
+    this.trail.setLength(scene, maxPoints);
   }
-
-  private updateTrail(point: any) {
-    if (!this.trailPositions || !this.trailAlpha || !this.trailGeom) return;
-    const n = this.trailCount;
-    // Shift older points
-    if (n < this.trailMax) {
-      this.trailCount++;
-    } else {
-      this.trailPositions.copyWithin(0, 3, this.trailMax * 3);
-      this.trailAlpha.copyWithin(0, 1, this.trailMax);
-    }
-    const idx = Math.min(n, this.trailMax - 1) * 3;
-    this.trailPositions[idx] = point.x;
-    this.trailPositions[idx + 1] = point.y;
-    this.trailPositions[idx + 2] = point.z;
-    const drawCount = Math.min(this.trailCount, this.trailMax);
-    for (let i = 0; i < drawCount; i++) {
-      const t = drawCount > 1 ? i / (drawCount - 1) : 1;
-      const base = Math.pow(t, 1.2);
-      const headTaper = 1 - 0.55 * THREE.MathUtils.smoothstep(t, 0.88, 1.0);
-      this.trailAlpha[i] = THREE.MathUtils.clamp(base * headTaper, 0.06, 0.82);
-    }
-    this.trailGeom.setDrawRange(0, drawCount);
-    (this.trailGeom.attributes as any).trailAlpha.needsUpdate = true;
-    (this.trailGeom.attributes as any).position.needsUpdate = true;
+  resetTrail() {
+    this.trail.reset();
+  }
+  setTrailRenderOffset(offset: any) {
+    this.trail.setRenderOffset(offset);
+  }
+  pushTrailPoint(point?: any) {
+    if (!this.trail.isEnabled) return;
+    this.trail.update(point ?? this.root.position);
   }
 
   private applyPerspectiveContrast(
@@ -253,19 +347,30 @@ export class Planet {
     );
     this.currentVisualScale = targetScale;
     this.mesh.scale.setScalar(THREE.MathUtils.clamp(this.currentVisualScale, 0.55, 2500));
+    this.earthLayers?.updateVisualScale(this.mesh.scale.x);
+    this.saturnRings?.updateVisualScale(this.mesh.scale.x);
+    this.updateAxisLineScale();
     if (this.material) {
       // "sun only bloom" mode: keep planets visible but below bloom threshold.
-      const baseColorScale = this.bloomIsolation ? 0.32 : 0.9;
-      this.material.color.copy(this.baseColorVec).multiplyScalar(baseColorScale);
-      if ((this.material as any).emissive) {
-        if (this.bloomIsolation) {
-          (this.material as any).emissive.setRGB(0, 0, 0);
-        } else {
-          (this.material as any).emissive.copy(this.baseColorVec);
-        }
-      }
-      if ((this.material as any).emissiveIntensity !== undefined) {
-        (this.material as any).emissiveIntensity = this.bloomIsolation ? 0.0 : 1.35;
+      const hasAlbedoTexture = (
+        this.name === 'Moon' ||
+        this.name === 'Mercury' ||
+        this.name === 'Venus' ||
+        this.name === 'Earth' ||
+        this.name === 'Mars' ||
+        this.name === 'Jupiter' ||
+        this.name === 'Saturn' ||
+        this.name === 'Uranus' ||
+        this.name === 'Neptune'
+      );
+      const baseColorScale = this.bloomIsolation
+        ? (this.name === 'Saturn' ? 0.32 : (hasAlbedoTexture ? 0.72 : 0.42))
+        : (hasAlbedoTexture ? 1.1 : 0.95);
+      const userData = (this.material as any).userData;
+      if (userData?.setBaseColorScale) {
+        userData.setBaseColorScale(baseColorScale);
+      } else if ((this.material as any).color) {
+        (this.material as any).color.copy(this.baseColorVec).multiplyScalar(baseColorScale);
       }
     }
   }

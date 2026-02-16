@@ -16,9 +16,10 @@ export default defineConfig({
   },
   resolve: {
     dedupe: ['three', 'three/webgpu', 'three/tsl', 'three/examples/jsm', 'three/addons'],
-    alias: {
-      'three/addons/': 'three/examples/jsm/'
-    }
+    alias: [
+      { find: /^three$/, replacement: 'three/webgpu' },
+      { find: 'three/addons/', replacement: 'three/examples/jsm/' }
+    ]
   },
   optimizeDeps: {
     include: ['socket.io-client', 'tweakpane'],

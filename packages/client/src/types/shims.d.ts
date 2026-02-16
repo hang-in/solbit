@@ -3,6 +3,7 @@ declare module 'three/webgpu' {
   export const WebGPURenderer: any;
   export const PostProcessing: any;
   export const MeshStandardNodeMaterial: any;
+  export const MeshBasicNodeMaterial: any;
   export const LineBasicNodeMaterial: any;
 }
 
@@ -18,7 +19,13 @@ declare module 'three/tsl' {
   export const normalView: any;
   export const normalLocal: any;
   export const positionLocal: any;
+  export const positionWorld: any;
+  export const normalWorld: any;
   export const positionViewDirection: any;
+  export const texture: any;
+  export const uv: any;
+  export const dot: any;
+  export const max: any;
 }
 
 declare module 'three/examples/jsm/tsl/display/BloomNode.js' {
@@ -37,6 +44,12 @@ declare module 'three/addons/controls/OrbitControls.js' {
 
 declare module 'three/addons/*' {
   export const OrbitControls: any;
+  const _default: any;
+  export default _default;
+}
+
+declare module 'three/src/renderers/WebGLRenderer.js' {
+  export const WebGLRenderer: any;
   const _default: any;
   export default _default;
 }

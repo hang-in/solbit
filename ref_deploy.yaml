@@ -1,0 +1,102 @@
+name: Deploy Cosmic Resonence
+run-name: Deploying ${{ gitea.actor }}'s 🟦 Cosmic Resonence
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-vm
+    outputs:
+      image_tag: ${{ steps.vars.outputs.image_tag }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Prepare Environment Variables
+        id: vars
+        run: |
+          DOMAIN=$(echo "${{ gitea.server_url }}" | sed -E 's|https?://||')
+          echo "REGISTRY_DOMAIN=${DOMAIN}" >> $GITHUB_ENV
+          REPO_NAME=$(echo "${{ gitea.repository }}" | tr '[:upper:]' '[:lower:]')
+
+          # 쉘 변수 안전성 확보 (${VAR})
+          IMAGE_TAG="${DOMAIN}/${REPO_NAME}:latest"
+
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> $GITHUB_ENV
+          echo "image_tag=${IMAGE_TAG}" >> $GITHUB_OUTPUT
+
+      - name: Login to Gitea Container Registry
+        uses: docker/login-action@v2
+        with:
+          registry: ${{ env.REGISTRY_DOMAIN }}
+          username: ${{ gitea.actor }}
+          password: ${{ secrets.GIT_TOKEN }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE_TAG }}
+
+  deploy-to-local:
+    needs: build-and-push
+    runs-on: ubuntu-vm
+    steps:
+      - name: Deploy via Local Runner (Binary/Host)
+        env:
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+        run: |
+          set -e
+
+          echo "🔍 Checking Host Info..."
+          echo "Runner Host: $(hostname)"
+          echo "Docker Version: $(docker --version)"
+
+          # 배포 경로 설정
+          DEPLOY_DIR="/home/d9ng/projects/cosmic_resonence"
+          mkdir -p "${DEPLOY_DIR}"
+          cd "${DEPLOY_DIR}"
+
+          echo "🚀 Deploying to: ${DEPLOY_DIR}"
+          echo "📦 Image Tag: ${IMAGE_TAG}"
+
+          # 1. docker-compose.yml 생성 (Host 파일시스템에 영구 저장)
+          cat <<EOF > docker-compose.yml
+          version: '3.8'
+          services:
+            cosmic_resonence:
+              container_name: cosmic_resonence
+              image: ${IMAGE_TAG}
+              restart: unless-stopped
+              ports:
+                - "5178:80"
+              environment:
+                - TZ=Asia/Seoul
+          EOF
+
+          # 도메인 추출 (로그인용)
+          DOMAIN=$(echo "${IMAGE_TAG}" | cut -d'/' -f1)
+
+          # 2. 레지스트리 로그인
+          echo "${{ secrets.GIT_TOKEN }}" | docker login "${DOMAIN}" -u ${{ gitea.actor }} --password-stdin
+
+          # 3. 배포 실행 (Pull -> Up)
+          echo "⬇️  Pulling latest image..."
+          docker compose pull
+
+          echo "🚀 Starting services..."
+          docker compose up -d
+
+          # 4. 정리 및 상태 확인
+          echo "🧹 Pruning old images..."
+          docker image prune -f
+
+          echo "✅ Deployment status:"
+          docker compose ps

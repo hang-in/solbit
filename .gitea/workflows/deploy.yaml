@@ -1,0 +1,131 @@
+name: Deploy Solbit
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      server_image: ${{ steps.vars.outputs.server_image }}
+      client_image: ${{ steps.vars.outputs.client_image }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Prepare Variables
+        id: vars
+        run: |
+          # Remove protocol from server url
+          DOMAIN=$(echo "${{ gitea.server_url }}" | sed -E 's|https?://||')
+          echo "REGISTRY_DOMAIN=${DOMAIN}" >> $GITHUB_ENV
+
+          # Convert repo name to lowercase
+          REPO_NAME=$(echo "${{ gitea.repository }}" | tr '[:upper:]' '[:lower:]')
+
+          # Define Image Tags
+          SERVER_IMAGE="${DOMAIN}/${REPO_NAME}/server:latest"
+          CLIENT_IMAGE="${DOMAIN}/${REPO_NAME}/client:latest"
+
+          echo "SERVER_IMAGE=${SERVER_IMAGE}" >> $GITHUB_ENV
+          echo "CLIENT_IMAGE=${CLIENT_IMAGE}" >> $GITHUB_ENV
+
+          # Output for next job
+          echo "server_image=${SERVER_IMAGE}" >> $GITHUB_OUTPUT
+          echo "client_image=${CLIENT_IMAGE}" >> $GITHUB_OUTPUT
+
+      - name: Login to Gitea Container Registry
+        uses: docker/login-action@v2
+        with:
+          registry: ${{ env.REGISTRY_DOMAIN }}
+          username: ${{ gitea.actor }}
+          password: ${{ secrets.GIT_TOKEN }}
+
+      - name: Build and Push Server
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          target: server
+          push: true
+          tags: ${{ env.SERVER_IMAGE }}
+
+      - name: Build and Push Client
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          target: client
+          push: true
+          tags: ${{ env.CLIENT_IMAGE }}
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via Docker Compose
+        env:
+          SERVER_IMAGE: ${{ needs.build-and-push.outputs.server_image }}
+          CLIENT_IMAGE: ${{ needs.build-and-push.outputs.client_image }}
+        run: |
+          set -e
+
+          echo "🚀 Deploying Solbit..."
+
+          # Define deployment directory
+          DEPLOY_DIR="/home/d9ng/projects/solbit"
+          mkdir -p "${DEPLOY_DIR}"
+          cd "${DEPLOY_DIR}"
+
+          # Extract Domain for Login
+          DOMAIN=$(echo "${SERVER_IMAGE}" | cut -d'/' -f1)
+
+          # Login to Registry (on the runner/host)
+          echo "${{ secrets.GIT_TOKEN }}" | docker login "${DOMAIN}" -u ${{ gitea.actor }} --password-stdin
+
+          # Create docker-compose.yml
+          cat <<EOF > docker-compose.yml
+          version: '3.8'
+          services:
+            solbit-server:
+              container_name: solbit-server
+              image: ${SERVER_IMAGE}
+              restart: unless-stopped
+              environment:
+                - PORT=3001
+                - HOST=0.0.0.0
+                - TZ=Asia/Seoul
+              networks:
+                - solbit-net
+
+            solbit-client:
+              container_name: solbit-client
+              image: ${CLIENT_IMAGE}
+              restart: unless-stopped
+              ports:
+                - "5175:80"
+              depends_on:
+                - solbit-server
+              networks:
+                - solbit-net
+
+          networks:
+            solbit-net:
+              driver: bridge
+          EOF
+
+          # Pull and Restart
+          echo "⬇️  Pulling latest images..."
+          docker compose pull
+
+          echo "🚀 Starting services..."
+          docker compose up -d
+
+          echo "🧹 Pruning old images..."
+          docker image prune -f
+
+          echo "✅ Deployment successful!"
+          docker compose ps

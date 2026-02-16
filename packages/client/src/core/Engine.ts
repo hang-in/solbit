@@ -3,6 +3,7 @@ import { PostProcessing, WebGPURenderer } from 'three/webgpu';
 import { pass } from 'three/tsl';
 import { bloom } from '../render/BloomNode.js';
 import { computeFocusCameraPosition, computeFocusDistance } from './cameraMath.js';
+import { ExposureController, type ExposureControllerParams } from '../render/ExposureController.js';
 
 type TickFn = (dt: number, elapsed: number) => void;
 
@@ -45,6 +46,7 @@ export class Engine {
   private bloomStrength = 1.35;
   private bloomRadius = 0.25;
   private selectiveSunThreshold = 2.2;
+  private exposureController = new ExposureController();
 
   private constructor(container: HTMLElement) {
     this.container = container;
@@ -67,6 +69,11 @@ export class Engine {
     const mod: any = await import('three/addons/controls/OrbitControls.js');
     this.controls = new mod.OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.panSpeed = 1.15;
+    this.controls.minDistance = 0.05;
+    if ('zoomToCursor' in this.controls) this.controls.zoomToCursor = true;
     this.setupPostProcessing();
     window.addEventListener('resize', () => this.resize());
   }
@@ -82,7 +89,16 @@ export class Engine {
     return () => this.ticks.delete(fn);
   }
   setExposure(x: number) {
-    (this.renderer as any).toneMappingExposure = x;
+    this.exposureController.configure({ exposureCompEV: x });
+  }
+  setExposureParams(params: Partial<ExposureControllerParams>) {
+    this.exposureController.configure(params);
+  }
+  setExposureMeteringSamples(lumaSamples: number[], maskWeights?: number[]) {
+    this.exposureController.setMeteringSamples(lumaSamples, maskWeights);
+  }
+  getExposureStats() {
+    return this.exposureController.getStats();
   }
   getTimeScale() { return this.timeScale; }
   setTimeScale(x: number) { this.timeScale = x; }
@@ -147,6 +163,8 @@ export class Engine {
         this.controls.target.copy(target);
       }
       if (this.controls) this.controls.update();
+      this.exposureController.update(Math.max(0, dt) / 1000);
+      (this.renderer as any).toneMappingExposure = this.exposureController.getExposureMultiplier();
       if (this.postProcessing) this.postProcessing.render();
       else this.renderer.render(this.scene, this.camera);
       this.raf = requestAnimationFrame(loop);
@@ -163,6 +181,7 @@ export class Engine {
   getCamera() { return this.camera; }
   getRenderer() { return this.renderer; }
   getControls() { return this.controls; }
+  isCameraAnimating() { return this.animActive; }
   setBloomParams(params: {
     enabled?: boolean;
     strength?: number;

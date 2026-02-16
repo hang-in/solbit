@@ -182,9 +182,12 @@ export class Sun {
     }
   ) {
     if (this.galacticEnabled) {
-      const omega = this.galacticBaseAngularSpeed * this.galacticSpeedBoost * Math.max(0, galacticOrbitMult);
-      this.galacticAngle += deltaSimSeconds * omega;
       const renderRadius = this.galacticRadiusScale;
+      const omega =
+        this.galacticBaseAngularSpeed *
+        this.galacticSpeedBoost *
+        Math.max(0, galacticOrbitMult);
+      this.galacticAngle += deltaSimSeconds * omega;
       const tilt = THREE.MathUtils.degToRad(this.galacticTiltDeg);
       const x = Math.cos(this.galacticAngle) * renderRadius;
       const z = Math.sin(this.galacticAngle) * renderRadius;
@@ -295,11 +298,11 @@ export class Sun {
     this.trailGeom.setDrawRange(0, 0);
     const mat = new LineBasicNodeMaterial({
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.92,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     } as any);
-    (mat as any).colorNode = vec3(1.0, 0.78, 0.25);
+    (mat as any).colorNode = vec3(1.0, 0.72, 0.26);
     (mat as any).opacityNode = attribute('trailAlpha', 'float');
     this.trailLine = new THREE.Line(this.trailGeom, mat);
     this.trailLine.frustumCulled = false;
@@ -339,6 +342,10 @@ export class Sun {
     this.trailGeom.setDrawRange(0, 0);
     (this.trailGeom.attributes as any).trailAlpha.needsUpdate = true;
     (this.trailGeom.attributes as any).position.needsUpdate = true;
+  }
+  setTrailRenderOffset(offset: any) {
+    if (!this.trailLine) return;
+    this.trailLine.position.copy(offset);
   }
 
   private applyPerspectiveMinScale(
@@ -432,7 +439,7 @@ export class Sun {
     const drawCount = Math.min(this.trailCount, this.trailMax);
     for (let i = 0; i < drawCount; i++) {
       const t = drawCount > 1 ? i / (drawCount - 1) : 1;
-      this.trailAlpha[i] = THREE.MathUtils.clamp(Math.pow(t, 1.35), 0.04, 0.92);
+      this.trailAlpha[i] = THREE.MathUtils.clamp(Math.pow(t, 1.2), 0.12, 1.0);
     }
     this.trailGeom.setDrawRange(0, drawCount);
     (this.trailGeom.attributes as any).trailAlpha.needsUpdate = true;
