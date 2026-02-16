@@ -25,8 +25,8 @@ RUN find . -name "*.tsbuildinfo" -type f -delete
 RUN pnpm --filter @solbit/shared build
 RUN pnpm --filter @solbit/server build
 RUN pnpm --filter @solbit/client build
-# Prune dependencies for production server
-RUN pnpm deploy --filter=@solbit/server --prod /app/deploy/server
+# Prune dependencies for production server (using --legacy for pnpm v10 compatibility)
+RUN pnpm deploy --filter=@solbit/server --prod --legacy /app/deploy/server
 
 # Server Runner Stage (Target: server)
 FROM node:20-alpine AS server
