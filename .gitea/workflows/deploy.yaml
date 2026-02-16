@@ -6,47 +6,6 @@ on:
       - main
 
 jobs:
-  debug-network:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Install Debug Tools
-        run: sudo apt-get update && sudo apt-get install -y netcat-openbsd iproute2
-      - name: Check Network Mode
-        run: |
-          echo "1. 현재 컨테이너의 IP 정보 확인"
-          ip addr
-          ip addr | grep 192.168.1.90 && echo ">>> Host IP 발견됨 (Host Network 모드 동작 중)" || echo ">>> Host IP를 찾을 수 없음 (여전히 Bridge 모드일 확률 높음)"
-
-          echo "2. 호스트 포트(9208) 접속 테스트"
-          nc -zv 192.168.1.90 9208 || echo "Connection Failed"
-
-      - name: Debug Secrets
-        run: |
-          echo "--- Secret Debugging ---"
-          echo "HOST is set: $([ -n "${{ secrets.HOST }}" ] && echo 'YES' || echo 'NO')"
-          echo "PORT is set: $([ -n "${{ secrets.PORT }}" ] && echo 'YES' || echo 'NO')"
-          echo "USERNAME is set: $([ -n "${{ secrets.USERNAME }}" ] && echo 'YES' || echo 'NO')"
-          echo "KEY is set: $([ -n "${{ secrets.KEY }}" ] && echo 'YES' || echo 'NO')"
-
-          echo "HOST raw: ${{ secrets.HOST }}"
-          echo "PORT raw: ${{ secrets.PORT }}"
-
-          # Check variable lengths
-          HOST_VAL="${{ secrets.HOST }}"
-          PORT_VAL="${{ secrets.PORT }}"
-          echo "HOST length: ${#HOST_VAL}"
-          echo "PORT length: ${#PORT_VAL}"
-
-      - name: Manual SSH Debug (Verbose)
-        run: |
-          echo "Setting up SSH Key..."
-          mkdir -p ~/.ssh
-          echo "${{ secrets.KEY }}" > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
-
-          echo "Attempting SSH connection with -vvv..."
-          ssh -vvv -o StrictHostKeyChecking=no -p 9208 d9ng@192.168.1.90 "echo 'SSH Connection Success'"
-
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
@@ -106,6 +65,9 @@ jobs:
   deploy:
     needs: build-and-push
     runs-on: ubuntu-latest
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --network host
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
@@ -115,7 +77,7 @@ jobs:
           GITEA_ACTOR: ${{ gitea.actor }}
           GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
         with:
-          host: "192.168.1.90"
+          host: "127.0.0.1"
           username: "d9ng"
           key: ${{ secrets.KEY }}
           port: 9208
@@ -123,13 +85,10 @@ jobs:
           envs: SERVER_IMAGE,CLIENT_IMAGE,GITEA_ACTOR,GIT_TOKEN
           script: |
             set -e
-            echo "🚀 Deploying Solbit via SSH..."
+            echo "🚀 Deploying Solbit via SSH (Host Network Mode)..."
 
             # Define deployment directory
-            # Use the SSH username for the home directory path
-            # assuming standard linux paths /home/username/projects/solbit
-            # or just use relative path from home ~
-            DEPLOY_DIR="~/projects/solbit"
+            DEPLOY_DIR="$HOME/projects/solbit"
             mkdir -p "$DEPLOY_DIR"
             cd "$DEPLOY_DIR"
 
@@ -146,6 +105,8 @@ jobs:
                 container_name: solbit-server
                 image: $SERVER_IMAGE
                 restart: unless-stopped
+                ports:
+                  - "3001:3001"
                 environment:
                   - PORT=3001
                   - HOST=0.0.0.0
