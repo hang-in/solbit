@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-vm
     outputs:
       server_image: ${{ steps.vars.outputs.server_image }}
       client_image: ${{ steps.vars.outputs.client_image }}
@@ -64,7 +64,7 @@ jobs:
 
   deploy:
     needs: build-and-push
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-vm
     steps:
       - name: Deploy to Host (Direct)
         env:
