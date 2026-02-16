@@ -6,6 +6,20 @@ on:
       - main
 
 jobs:
+  debug-network:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Debug Tools
+        run: sudo apt-get update && sudo apt-get install -y netcat-openbsd iproute2
+      - name: Check Network Mode
+        run: |
+          echo "1. 현재 컨테이너의 IP 정보 확인"
+          ip addr
+          ip addr | grep 192.168.1.90 && echo ">>> Host IP 발견됨 (Host Network 모드 동작 중)" || echo ">>> Host IP를 찾을 수 없음 (여전히 Bridge 모드일 확률 높음)"
+
+          echo "2. 호스트 포트(9208) 접속 테스트"
+          nc -zv 192.168.1.90 9208 || echo "Connection Failed"
+
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
