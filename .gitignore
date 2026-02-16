@@ -6,3 +6,4 @@ dist
 *.lock
 .vite
 *.tif
+packages/client/public/textures/**/albedo_src.tif
