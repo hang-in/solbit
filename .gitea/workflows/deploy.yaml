@@ -88,7 +88,6 @@ jobs:
 
           # Create docker-compose.yml
           cat <<EOF > docker-compose.yml
-          version: '3.8'
           services:
             solbit-server:
               container_name: solbit-server
