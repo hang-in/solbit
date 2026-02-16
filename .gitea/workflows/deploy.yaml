@@ -20,6 +20,23 @@ jobs:
           echo "2. 호스트 포트(9208) 접속 테스트"
           nc -zv 192.168.1.90 9208 || echo "Connection Failed"
 
+      - name: Debug Secrets
+        run: |
+          echo "--- Secret Debugging ---"
+          echo "HOST is set: $([ -n "${{ secrets.HOST }}" ] && echo 'YES' || echo 'NO')"
+          echo "PORT is set: $([ -n "${{ secrets.PORT }}" ] && echo 'YES' || echo 'NO')"
+          echo "USERNAME is set: $([ -n "${{ secrets.USERNAME }}" ] && echo 'YES' || echo 'NO')"
+          echo "KEY is set: $([ -n "${{ secrets.KEY }}" ] && echo 'YES' || echo 'NO')"
+
+          echo "HOST raw: ${{ secrets.HOST }}"
+          echo "PORT raw: ${{ secrets.PORT }}"
+
+          # Check variable lengths
+          HOST_VAL="${{ secrets.HOST }}"
+          PORT_VAL="${{ secrets.PORT }}"
+          echo "HOST length: ${#HOST_VAL}"
+          echo "PORT length: ${#PORT_VAL}"
+
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
