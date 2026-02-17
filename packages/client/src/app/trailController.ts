@@ -1,0 +1,96 @@
+import {
+  getAdaptiveTrailLength,
+  getGalacticTrailLengthFactor,
+} from "./visualMath.js";
+
+export type TrailMode = "cinematic" | "galactic";
+
+export function createTrailController(params: {
+  engine: any;
+  sun: any;
+  state: any;
+  getPlanets: () => Map<string, any>;
+  cineParams: { trail: boolean; trailLength: number };
+  frameParams: { mode: TrailMode };
+  timeParams: { orbitSpeedBoost: number };
+  galacticTrailScaleOverride: Record<string, number>;
+}) {
+  const {
+    engine,
+    sun,
+    state,
+    getPlanets,
+    cineParams,
+    frameParams,
+    timeParams,
+    galacticTrailScaleOverride,
+  } = params;
+
+  function resetAllTrails(): void {
+    sun.resetTrail();
+    getPlanets().forEach((p) => p.resetTrail());
+  }
+
+  function reseedAllTrailsFromCurrentPose(): void {
+    sun.pushTrailPoint(sun.mesh.position);
+    getPlanets().forEach((p, name) => {
+      if (name === "Moon") return;
+      p.pushTrailPoint(p.root.position);
+    });
+  }
+
+  function hardResetTrails(frames = 2): void {
+    const step = (n: number) => {
+      resetAllTrails();
+      if (n > 1) requestAnimationFrame(() => step(n - 1));
+    };
+    step(Math.max(1, Math.floor(frames)));
+  }
+
+  function triggerTrailReset(frames = 4): void {
+    state.pendingTrailFullResetFrames = Math.max(1, Math.floor(frames));
+    hardResetTrails(Math.max(3, frames));
+  }
+
+  function rebuildAllTrails(): void {
+    if (!cineParams.trail) return;
+    const scene = engine.getScene();
+    sun.disableTrail?.(scene);
+    getPlanets().forEach((p) => p.disableTrail?.(scene));
+    const galacticTrailFactor = getGalacticTrailLengthFactor(
+      timeParams.orbitSpeedBoost,
+    );
+
+    const sunTrailLength =
+      frameParams.mode === "galactic"
+        ? Math.max(64, Math.floor(cineParams.trailLength * galacticTrailFactor))
+        : Math.max(64, Math.floor(cineParams.trailLength));
+    sun.enableTrail?.(scene, sunTrailLength);
+
+    getPlanets().forEach((planet, name) => {
+      if (name === "Moon") return;
+      const len = getAdaptiveTrailLength(
+        name,
+        frameParams.mode === "galactic"
+          ? cineParams.trailLength * galacticTrailFactor
+          : cineParams.trailLength,
+        timeParams.orbitSpeedBoost,
+        {
+          trailScaleOverride:
+            frameParams.mode === "galactic"
+              ? galacticTrailScaleOverride
+              : undefined,
+        },
+      );
+      planet.enableTrail?.(scene, Math.max(40, Math.floor(len)));
+    });
+  }
+
+  return {
+    resetAllTrails,
+    reseedAllTrailsFromCurrentPose,
+    hardResetTrails,
+    triggerTrailReset,
+    rebuildAllTrails,
+  };
+}

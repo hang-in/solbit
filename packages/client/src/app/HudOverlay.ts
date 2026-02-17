@@ -1,7 +1,7 @@
 export type SpeedPreset = {
   label: string;
   value: number;
-  symbol: 'L' | 'M' | 'H';
+  symbol: 'UL' | 'L' | 'M' | 'H';
 };
 
 export function createHudOverlay(opts: {
@@ -89,6 +89,19 @@ export function createHudOverlay(opts: {
   panel.appendChild(frameLine);
   opts.root.appendChild(panel);
 
+  const fpsBadge = document.createElement('div');
+  fpsBadge.style.position = 'fixed';
+  fpsBadge.style.left = '50%';
+  fpsBadge.style.top = '10px';
+  fpsBadge.style.transform = 'translateX(-50%)';
+  fpsBadge.style.zIndex = '40';
+  fpsBadge.style.color = 'rgba(225, 236, 255, 0.95)';
+  fpsBadge.style.font = '700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  fpsBadge.style.userSelect = 'none';
+  fpsBadge.style.pointerEvents = 'none';
+  fpsBadge.textContent = 'FPS 0';
+  opts.root.appendChild(fpsBadge);
+
   const bottomStack = document.createElement('div');
   bottomStack.style.position = 'fixed';
   bottomStack.style.right = '14px';
@@ -106,7 +119,7 @@ export function createHudOverlay(opts: {
   speedBtn.style.borderRadius = '999px';
   speedBtn.style.background = 'rgba(17, 60, 84, 0.82)';
   speedBtn.style.color = '#b7e7ff';
-  speedBtn.style.font = '800 14px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
+  speedBtn.style.font = '800 12px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
   speedBtn.style.cursor = 'pointer';
   speedBtn.textContent = 'L';
   speedBtn.addEventListener('click', (ev) => {
@@ -150,9 +163,27 @@ export function createHudOverlay(opts: {
     setSpeed(preset: SpeedPreset) {
       const symbol = preset.symbol ?? 'L';
       speedBtn.textContent = symbol;
-      speedBtn.style.borderColor = symbol === 'H' ? 'rgba(255, 128, 128, 0.75)' : symbol === 'M' ? 'rgba(255, 214, 122, 0.75)' : 'rgba(88, 191, 255, 0.6)';
-      speedBtn.style.background = symbol === 'H' ? 'rgba(106, 20, 20, 0.84)' : symbol === 'M' ? 'rgba(110, 78, 18, 0.84)' : 'rgba(17, 60, 84, 0.82)';
-      speedBtn.style.color = symbol === 'L' ? '#b7e7ff' : symbol === 'M' ? '#ffeab8' : '#ffd1d1';
+      speedBtn.style.borderColor =
+        symbol === 'H'
+          ? 'rgba(255, 128, 128, 0.75)'
+          : symbol === 'M'
+            ? 'rgba(255, 214, 122, 0.75)'
+            : symbol === 'L'
+              ? 'rgba(88, 191, 255, 0.6)'
+              : 'rgba(160, 200, 255, 0.65)';
+      speedBtn.style.background =
+        symbol === 'H'
+          ? 'rgba(106, 20, 20, 0.84)'
+          : symbol === 'M'
+            ? 'rgba(110, 78, 18, 0.84)'
+            : symbol === 'L'
+              ? 'rgba(17, 60, 84, 0.82)'
+              : 'rgba(14, 36, 74, 0.84)';
+      speedBtn.style.color =
+        symbol === 'H' ? '#ffd1d1' : symbol === 'M' ? '#ffeab8' : '#b7e7ff';
+    },
+    setFps(value: number) {
+      fpsBadge.textContent = `FPS ${Math.max(0, Math.floor(value || 0))}`;
     }
   };
 }

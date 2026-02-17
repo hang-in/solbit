@@ -1,0 +1,160 @@
+import { InputController } from "../input/InputController.js";
+import { GuiController } from "../ui/GuiController.js";
+import { setupMainGuiBindings } from "./setupMainGuiBindings.js";
+import { createMainGuiCallbacks } from "./createMainGuiCallbacks.js";
+import { createSceneVisualHandlers } from "./createSceneVisualHandlers.js";
+import { createHudOverlay } from "./HudOverlay.js";
+import { installCornerGizmoOverlay } from "./CornerGizmo.js";
+
+export function createGuiAndVisuals(params: {
+  engine: any;
+  sun: any;
+  getPlanets: () => Map<string, any>;
+  state: any;
+  motionParams: any;
+  cineParams: any;
+  timeParams: any;
+  trailParamsClassic: any;
+  galacticParams: any;
+  cameraParams: any;
+  frameParams: any;
+  baseVisualRotation: number;
+  resetAllTrails: () => void;
+  toggleFrameMode: () => void;
+  setFrameMode: (mode: "cinematic" | "galactic") => void;
+}) {
+  const {
+    engine,
+    sun,
+    getPlanets,
+    state,
+    motionParams,
+    cineParams,
+    timeParams,
+    trailParamsClassic,
+    galacticParams,
+    cameraParams,
+    frameParams,
+    baseVisualRotation,
+    resetAllTrails,
+    toggleFrameMode,
+    setFrameMode,
+  } = params;
+
+  const gui = new GuiController("solbit");
+  const paneEl = (gui.pane as any)?.element as HTMLElement | undefined;
+  if (paneEl) paneEl.style.display = "none";
+
+  const { updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths } =
+    createSceneVisualHandlers({
+      engine,
+      sun,
+      planets: getPlanets,
+      cineParams,
+      timeParams,
+      frameParams,
+    });
+
+  setupMainGuiBindings({
+    pane: gui.pane,
+    state,
+    motionParams,
+    cineParams,
+    timeParams,
+    trailParams: trailParamsClassic,
+    galacticParams,
+    cameraParams,
+    frameParams,
+    planets: getPlanets(),
+    sun,
+    engine,
+    hideAdvanced: true,
+    ...createMainGuiCallbacks({
+      engine,
+      sun,
+      planets: getPlanets,
+      state,
+      timeParams,
+      cineParams,
+      frameParams,
+      galacticParams,
+      baseVisualRotation,
+      updateCameraBounds,
+      applySunVisualScale,
+      applyAdaptiveTrailLengths,
+      resetAllTrails,
+      toggleFrameMode,
+      setFrameMode,
+    }),
+  });
+
+  return { gui, updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths };
+}
+
+export function setupCornerGizmoIfDesktop(params: {
+  enabled: boolean;
+  root: HTMLElement;
+  engine: any;
+  sun: any;
+}): void {
+  const { enabled, root, engine, sun } = params;
+  if (!enabled) return;
+
+  installCornerGizmoOverlay({
+    root,
+    getCamera: () => engine.getCamera(),
+    getControls: () => (engine as any).getControls?.(),
+    onFocusAxis: (axis) => {
+      const cam: any = engine.getCamera();
+      const target = sun.mesh.position.clone();
+      const dist = Math.max(250, cam.position.distanceTo(target));
+      (engine as any).animateCameraTo(
+        target.clone().add(axis.clone().multiplyScalar(dist)),
+        target,
+        700,
+      );
+    },
+  });
+}
+
+export function createHud(params: {
+  root: HTMLElement;
+  onToggleSpeed: () => void;
+  onToggleMode: () => void;
+  onFit: () => void;
+  rendererLabel: "webgpu" | "webgl";
+  frameMode: "cinematic" | "galactic";
+  speedPreset: any;
+}) {
+  const { root, onToggleSpeed, onToggleMode, onFit, rendererLabel, frameMode, speedPreset } =
+    params;
+  const hud = createHudOverlay({
+    root,
+    onToggleSpeed,
+    onToggleMode,
+    onFit,
+  });
+  hud.setRenderer(rendererLabel);
+  hud.setFrame(frameMode);
+  hud.setSpeed(speedPreset);
+  return hud;
+}
+
+export function createInput(params: {
+  engine: any;
+  sun: any;
+  planets: () => Map<string, any>;
+  onPick: (hit: any) => void;
+}) {
+  const { engine, sun, planets, onPick } = params;
+  const input = new InputController({
+    canvas: engine.getRenderer().domElement as HTMLCanvasElement,
+    getCamera: () => engine.getCamera(),
+    getSunMesh: () => sun.mesh,
+    getPlanetMeshes: () => Array.from(planets().values()).map((p) => p.mesh),
+    onPick,
+    onWheel: () => {},
+  });
+  input.mount();
+  return input;
+}

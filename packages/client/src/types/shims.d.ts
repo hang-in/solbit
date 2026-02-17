@@ -26,6 +26,12 @@ declare module 'three/tsl' {
   export const uv: any;
   export const dot: any;
   export const max: any;
+  export const abs: any;
+  export const mix: any;
+  export const mx_noise_float: any;
+  export const pow: any;
+  export const smoothstep: any;
+  export const color: any;
 }
 
 declare module 'three/examples/jsm/tsl/display/BloomNode.js' {

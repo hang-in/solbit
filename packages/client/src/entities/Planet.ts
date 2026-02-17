@@ -212,6 +212,50 @@ export class Planet {
     this.saturnRings?.setCameraWorldPosition(cameraWorldPos);
   }
 
+  setEarthShaderParams(patch: {
+    oceanBoost?: number;
+    oceanTint?: any;
+    oceanDeep?: any;
+    bumpStrength?: number;
+    bumpFreq?: number;
+    debugBump?: boolean;
+    cloudOpacity?: number;
+    cloudCoverage?: number;
+    cloudSoftness?: number;
+    cloudScale?: number;
+    atmosphereStrength?: number;
+  }) {
+    if (this.name !== 'Earth') return;
+    const userData = (this.material as any)?.userData;
+    if (patch.oceanBoost !== undefined) {
+      userData?.setOceanBoost?.(patch.oceanBoost);
+    }
+    if (patch.oceanTint !== undefined) {
+      userData?.setOceanTint?.(patch.oceanTint);
+    }
+    if (patch.oceanDeep !== undefined) {
+      userData?.setOceanDeep?.(patch.oceanDeep);
+    }
+    if (patch.bumpStrength !== undefined) {
+      userData?.setBumpStrength?.(patch.bumpStrength);
+    }
+    if (patch.bumpFreq !== undefined) {
+      userData?.setBumpFreq?.(patch.bumpFreq);
+    }
+    if (patch.debugBump !== undefined) {
+      userData?.setDebugBump?.(patch.debugBump);
+    }
+    this.earthLayers?.setCloudParams({
+      opacity: patch.cloudOpacity,
+      coverage: patch.cloudCoverage,
+      softness: patch.cloudSoftness,
+      scale: patch.cloudScale
+    });
+    if (patch.atmosphereStrength !== undefined) {
+      this.earthLayers?.setAtmosphereStrength(patch.atmosphereStrength);
+    }
+  }
+
   setTidalLockTarget(targetWorldPos: any) {
     if (!targetWorldPos || !this.root || !this.tiltPivot || !this.spinPivot) return;
     const dirWorld = targetWorldPos.clone().sub(this.root.position);
@@ -299,9 +343,15 @@ export class Planet {
 
     const periodH = Math.abs(this.elements.rotationPeriod ?? 0);
     if (periodH > 0) {
-      const angle = (epochMs * 2 * Math.PI) / (periodH * 3600 * 1000) * this.rotationMult * Math.sign(this.elements.rotationPeriod ?? 1);
-      this.spinPivot.rotation.y = angle;
-      this.earthLayers?.updateSpin(angle);
+      const signedAngle =
+        (epochMs * 2 * Math.PI) /
+        (periodH * 3600 * 1000) *
+        this.rotationMult *
+        Math.sign(this.elements.rotationPeriod ?? 1);
+      const twoPi = Math.PI * 2;
+      const wrappedAngle = ((signedAngle % twoPi) + twoPi) % twoPi;
+      this.spinPivot.rotation.y = wrappedAngle;
+      this.earthLayers?.updateSpin(wrappedAngle);
     }
     this.saturnRings?.setTime(epochMs * 0.001);
     if (!opts?.deferTrailUpdate && this.trail.isEnabled) {
