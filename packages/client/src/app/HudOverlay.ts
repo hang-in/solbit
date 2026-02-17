@@ -18,47 +18,6 @@ export function createHudOverlay(opts: {
   }`;
   document.head.appendChild(style);
 
-  const logo = document.createElement('div');
-  logo.style.position = 'fixed';
-  logo.style.left = '14px';
-  logo.style.top = '12px';
-  logo.style.width = '38px';
-  logo.style.height = '38px';
-  logo.style.border = '1px solid rgba(255, 200, 120, 0.7)';
-  logo.style.borderRadius = '999px';
-  logo.style.display = 'grid';
-  logo.style.placeItems = 'center';
-  logo.style.color = '#ffc36b';
-  logo.style.font = '700 20px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
-  logo.style.background = 'rgba(255, 166, 61, 0.18)';
-  logo.style.backdropFilter = 'blur(2px)';
-  logo.style.boxShadow = '0 0 14px rgba(255, 163, 71, 0.28)';
-  logo.style.zIndex = '40';
-  logo.style.userSelect = 'none';
-  logo.style.animation = 'solbitLogoSpin 14s linear infinite';
-  logo.textContent = 'O';
-  logo.style.cursor = 'pointer';
-  logo.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    opts.onFit();
-  });
-  opts.root.appendChild(logo);
-
-  const versionTag = document.createElement('div');
-  versionTag.style.position = 'fixed';
-  versionTag.style.left = '60px';
-  versionTag.style.top = '12px';
-  versionTag.style.height = '38px';
-  versionTag.style.display = 'flex';
-  versionTag.style.alignItems = 'center';
-  versionTag.style.zIndex = '40';
-  versionTag.style.color = 'rgba(255, 196, 126, 0.9)';
-  versionTag.style.font = '600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
-  versionTag.style.userSelect = 'none';
-  versionTag.style.pointerEvents = 'none';
-  versionTag.textContent = `v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}`;
-  opts.root.appendChild(versionTag);
-
   const panel = document.createElement('div');
   panel.style.position = 'fixed';
   panel.style.right = '12px';
@@ -107,8 +66,43 @@ export function createHudOverlay(opts: {
   bottomStack.style.right = '14px';
   bottomStack.style.bottom = '14px';
   bottomStack.style.display = 'grid';
+  bottomStack.style.justifyItems = 'end';
   bottomStack.style.gap = '8px';
   bottomStack.style.zIndex = '40';
+
+  const logo = document.createElement('div');
+  logo.title = 'Fit Solar System';
+  logo.style.width = '44px';
+  logo.style.height = '44px';
+  logo.style.border = '1px solid rgba(255, 200, 120, 0.7)';
+  logo.style.borderRadius = '999px';
+  logo.style.display = 'grid';
+  logo.style.placeItems = 'center';
+  logo.style.color = '#ffc36b';
+  logo.style.font = '700 24px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
+  logo.style.background = 'rgba(255, 166, 61, 0.18)';
+  logo.style.backdropFilter = 'blur(2px)';
+  logo.style.boxShadow = '0 0 14px rgba(255, 163, 71, 0.28)';
+  logo.style.userSelect = 'none';
+  logo.style.animation = 'solbitLogoSpin 14s linear infinite';
+  logo.style.justifySelf = 'end';
+  logo.textContent = 'O';
+  logo.style.cursor = 'pointer';
+  logo.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    opts.onFit();
+  });
+
+  const speedRow = document.createElement('div');
+  speedRow.style.display = 'flex';
+  speedRow.style.alignItems = 'center';
+  speedRow.style.justifyContent = 'flex-end';
+  speedRow.style.gap = '8px';
+  const speedLabel = document.createElement('div');
+  speedLabel.textContent = 'SPEED';
+  speedLabel.style.color = 'rgba(195, 220, 250, 0.92)';
+  speedLabel.style.font = '700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  speedLabel.style.letterSpacing = '0.06em';
 
   const speedBtn = document.createElement('button');
   speedBtn.title = 'Toggle Speed';
@@ -126,6 +120,19 @@ export function createHudOverlay(opts: {
     ev.stopPropagation();
     opts.onToggleSpeed();
   });
+  speedRow.appendChild(speedLabel);
+  speedRow.appendChild(speedBtn);
+
+  const modeRow = document.createElement('div');
+  modeRow.style.display = 'flex';
+  modeRow.style.alignItems = 'center';
+  modeRow.style.justifyContent = 'flex-end';
+  modeRow.style.gap = '8px';
+  const modeLabel = document.createElement('div');
+  modeLabel.textContent = 'MODE';
+  modeLabel.style.color = 'rgba(255, 215, 180, 0.95)';
+  modeLabel.style.font = '700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  modeLabel.style.letterSpacing = '0.06em';
 
   const modeBtn = document.createElement('button');
   modeBtn.title = 'Toggle Frame Mode';
@@ -143,8 +150,26 @@ export function createHudOverlay(opts: {
     ev.stopPropagation();
     opts.onToggleMode();
   });
-  bottomStack.appendChild(speedBtn);
-  bottomStack.appendChild(modeBtn);
+  modeRow.appendChild(modeLabel);
+  modeRow.appendChild(modeBtn);
+  const brandRow = document.createElement('div');
+  brandRow.style.display = 'flex';
+  brandRow.style.alignItems = 'center';
+  brandRow.style.justifyContent = 'flex-end';
+  brandRow.style.gap = '8px';
+  const brandText = document.createElement('div');
+  brandText.textContent = `SOLBIT v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}`;
+  brandText.style.color = 'rgba(255, 205, 145, 0.92)';
+  brandText.style.font = '700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  brandText.style.letterSpacing = '0.02em';
+  brandText.style.userSelect = 'none';
+  brandText.style.pointerEvents = 'none';
+  brandRow.appendChild(brandText);
+  brandRow.appendChild(logo);
+
+  bottomStack.appendChild(speedRow);
+  bottomStack.appendChild(modeRow);
+  bottomStack.appendChild(brandRow);
   opts.root.appendChild(bottomStack);
 
   return {
