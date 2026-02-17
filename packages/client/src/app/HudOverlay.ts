@@ -63,18 +63,18 @@ export function createHudOverlay(opts: {
   panel.style.right = '12px';
   panel.style.top = '10px';
   panel.style.zIndex = '40';
-  panel.style.display = 'grid';
-  panel.style.gap = '6px';
-  panel.style.minWidth = '80px';
-  panel.style.padding = '6px 8px';
-  panel.style.borderRadius = '10px';
-  panel.style.border = '1px solid rgba(255,255,255,0.18)';
-  panel.style.background = 'rgba(7,9,13,0.58)';
-  panel.style.backdropFilter = 'blur(3px)';
+  panel.style.display = 'block';
+  panel.style.gap = '0';
+  panel.style.minWidth = '0';
+  panel.style.padding = '0';
+  panel.style.borderRadius = '0';
+  panel.style.border = 'none';
+  panel.style.background = 'transparent';
+  panel.style.backdropFilter = 'none';
 
   const rendererLine = document.createElement('div');
   rendererLine.style.color = '#9cc9ff';
-  rendererLine.style.font = '600 11px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace';
+  rendererLine.style.font = '600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
   rendererLine.style.textAlign = 'right';
   rendererLine.textContent = 'WebGPU';
 

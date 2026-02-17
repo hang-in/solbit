@@ -46,6 +46,13 @@ function debugFocusLog(payload: Record<string, any>) {
   console.log("[FOCUS DEBUG]", JSON.stringify(payload));
 }
 
+function isMobileViewport() {
+  if (typeof window === "undefined") return false;
+  const coarse = window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+  const narrow = window.matchMedia?.("(max-width: 900px)")?.matches ?? false;
+  return coarse || narrow;
+}
+
 const app = document.getElementById("app")!;
 console.log('[App] Element found, requesting Engine...');
 const engine = await Engine.get(app);
@@ -135,6 +142,12 @@ const SPEED_PRESETS: SpeedPreset[] = [
   { label: "보통", value: 0.5 },
   { label: "빠름", value: 1.5 },
 ];
+
+const ROTATION_SPEED_BY_PRESET: Record<number, number> = {
+  0.2: 0.4, // L
+  0.5: 0.8, // M
+  1.5: 1.2, // H
+};
 let speedPresetIndex = Math.max(
   0,
   SPEED_PRESETS.findIndex(
@@ -336,10 +349,10 @@ function fitSolarSystem() {
 function applySpeedPreset(index: number) {
   speedPresetIndex = (index + SPEED_PRESETS.length) % SPEED_PRESETS.length;
   const preset = SPEED_PRESETS[speedPresetIndex];
-  // Rotation profile by speed preset:
-  // L: 0.1x, M: 1.0x, H: 1.5x
+  // Rotation profile (retuned for PLANET_ROTATION_SCALE=0.03):
+  // L: 0.4x, M: 0.8x, H: 1.2x
   const rotationVisualMultiplier =
-    preset.value <= 0.2 ? 0.1 : preset.value >= 1.5 ? 1.5 : 1.0;
+    ROTATION_SPEED_BY_PRESET[preset.value] ?? 1.0;
   timeParams.orbitSpeedBoost = preset.value;
   timeParams.rotationSpeedBoost = rotationVisualMultiplier;
   sun.setRotationMultiplier(
@@ -433,21 +446,23 @@ function focusCameraOnBody(bodyName: string, durationMs = 700) {
   engine.focusOnSphereAnimated(target, focusRadius, 0.76, durationMs);
 }
 
-installCornerGizmoOverlay({
-  root: app,
-  getCamera: () => engine.getCamera(),
-  getControls: () => (engine as any).getControls?.(),
-  onFocusAxis: (axis) => {
-    const cam: any = engine.getCamera();
-    const target = sun.mesh.position.clone();
-    const dist = Math.max(250, cam.position.distanceTo(target));
-    (engine as any).animateCameraTo(
-      target.clone().add(axis.clone().multiplyScalar(dist)),
-      target,
-      700,
-    );
-  },
-});
+if (!isMobileViewport()) {
+  installCornerGizmoOverlay({
+    root: app,
+    getCamera: () => engine.getCamera(),
+    getControls: () => (engine as any).getControls?.(),
+    onFocusAxis: (axis) => {
+      const cam: any = engine.getCamera();
+      const target = sun.mesh.position.clone();
+      const dist = Math.max(250, cam.position.distanceTo(target));
+      (engine as any).animateCameraTo(
+        target.clone().add(axis.clone().multiplyScalar(dist)),
+        target,
+        700,
+      );
+    },
+  });
+}
 
 hud = createHudOverlay({
   root: app,

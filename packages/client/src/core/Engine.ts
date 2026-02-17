@@ -130,6 +130,12 @@ export class Engine {
   private resize() {
     const w = this.container.clientWidth || 1;
     const h = this.container.clientHeight || 1;
+    const coarse =
+      typeof window !== 'undefined'
+        ? window.matchMedia?.('(pointer: coarse)')?.matches ?? false
+        : false;
+    const dprCap = coarse ? 1.25 : 2;
+    this.renderer.setPixelRatio?.(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

@@ -45,7 +45,7 @@ const THETA_MAX_FROM_BACK_RAD = THREE.MathUtils.degToRad(THETA_MAX_FROM_BACK_DEG
 const DOT_MAX_FROM_BACK = -Math.cos(THETA_MAX_FROM_BACK_RAD);
 // Planet spin shown at ~1/10 of physical "spins per orbit" ratio.
 // Earth target ~= 36.5 spins per orbit (instead of ~365).
-const PLANET_ROTATION_SCALE = 0.1;
+const PLANET_ROTATION_SCALE = 0.03;
 const MOON_SEMIMAJOR_METERS = 384_400_000;
 const MOON_TO_VENUS_EARTH_DISTANCE_RATIO = 108;
 
