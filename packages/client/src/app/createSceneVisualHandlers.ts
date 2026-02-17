@@ -1,6 +1,6 @@
 import { ORBITAL_DATA } from '@solbit/shared';
 import { scaleOrbitRadiusPower } from '../entities/scale.js';
-import { PHYSICAL_RADII_METERS, computeSunVisualRadius, getAdaptiveTrailLength } from './visualMath.js';
+import { PHYSICAL_RADII_METERS, computeSunVisualRadius, getAdaptiveTrailLength, getGalacticTrailLengthFactor } from './visualMath.js';
 
 export function createSceneVisualHandlers(opts: {
   engine: any;
@@ -17,7 +17,9 @@ export function createSceneVisualHandlers(opts: {
     Pluto: 25
   };
   const getEffectiveTrailLength = () =>
-    opts.frameParams?.mode === 'galactic' ? opts.cineParams.trailLength * 0.5 : opts.cineParams.trailLength;
+    opts.frameParams?.mode === 'galactic'
+      ? opts.cineParams.trailLength * getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost)
+      : opts.cineParams.trailLength;
 
   const updateCameraBounds = () => {
     const controls: any = (opts.engine as any).getControls?.();
@@ -47,6 +49,7 @@ export function createSceneVisualHandlers(opts: {
     if (!opts.cineParams.trail) return;
     const effectiveTrailLength = getEffectiveTrailLength();
     opts.planets().forEach((p, name) => {
+      if (name === 'Moon') return;
       p.setTrailLength(
         opts.engine.getScene(),
         getAdaptiveTrailLength(name, effectiveTrailLength, opts.timeParams.orbitSpeedBoost, {

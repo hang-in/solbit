@@ -16,6 +16,7 @@ import { setupMainGuiBindings } from "./setupMainGuiBindings.js";
 import { installCornerGizmoOverlay } from "./CornerGizmo.js";
 import {
   getAdaptiveTrailLength,
+  getGalacticTrailLengthFactor,
   getOrbitDistanceMultiplier,
   getOrbitRatioNormalized,
   getPlanetOrbitBoost,
@@ -84,6 +85,7 @@ const state: any = {
   syncedTimeStr: "",
   latencyMs: 0,
   fps: 0,
+  trailsPausedUntilMs: 0,
   loaded: 0,
   focus: "" as string,
   sceneScale: worldScaleToUnitsPerMeter(CINEMATIC_DEFAULTS.worldScale),
@@ -110,10 +112,12 @@ const timeParams: {
   orbitSpeedBoost: number;
   rotationSpeedBoost: number;
   orbitVisibilityBoost: number;
+  orbitSpeedContrast: number;
 } = {
   orbitSpeedBoost: CINEMATIC_DEFAULTS.orbitSpeedBoost,
   rotationSpeedBoost: CINEMATIC_DEFAULTS.rotationSpeedBoost,
   orbitVisibilityBoost: 8,
+  orbitSpeedContrast: 0.42,
 };
 const galacticParams = {
   enabled: Boolean(CINEMATIC_DEFAULTS.galacticEnabled),
@@ -121,13 +125,23 @@ const galacticParams = {
   radiusScale: CINEMATIC_DEFAULTS.galacticRadiusScale,
   tiltDeg: CINEMATIC_DEFAULTS.galacticTiltDeg,
 };
-const trailParams = {
+const trailParamsClassic = {
   trailCurvature: 0.45,
   trailSunWeight: CINEMATIC_DEFAULTS.trailSunWeight,
   trailOrbitBoost: CINEMATIC_DEFAULTS.trailOrbitBoost,
   perspectiveContrast: CINEMATIC_DEFAULTS.perspectiveContrast,
   perspectiveBaseScale: CINEMATIC_DEFAULTS.perspectiveBaseScale,
 };
+const trailParamsGalactic = {
+  trailCurvature: 0.78,
+  trailSunWeight: 0.22,
+  trailOrbitBoost: 2.6,
+  perspectiveContrast: CINEMATIC_DEFAULTS.perspectiveContrast,
+  perspectiveBaseScale: CINEMATIC_DEFAULTS.perspectiveBaseScale,
+};
+function getActiveTrailParams() {
+  return frameParams.mode === "galactic" ? trailParamsGalactic : trailParamsClassic;
+}
 const cameraParams = { lockSunCenter: false };
 const frameParams = {
   mode: "cinematic" as "cinematic" | "galactic",
@@ -143,15 +157,15 @@ let planets = new Map<string, any>();
 let hud: ReturnType<typeof createHudOverlay> | null = null;
 
 const SPEED_PRESETS: SpeedPreset[] = [
-  { label: "느림", value: 0.2 },
-  { label: "보통", value: 0.5 },
-  { label: "빠름", value: 1.5 },
+  { label: "느림", value: 0.2, symbol: "L" },
+  { label: "보통", value: 0.5, symbol: "M" },
+  { label: "빠름", value: 3.0, symbol: "H" },
 ];
 
 const ROTATION_SPEED_BY_PRESET: Record<number, number> = {
   0.2: 0.4, // L
   0.5: 0.8, // M
-  1.5: 1.2, // H
+  3.0: 0.8, // H (same as M)
 };
 let speedPresetIndex = Math.max(
   0,
@@ -178,7 +192,10 @@ function resetAllTrails() {
 
 function reseedAllTrailsFromCurrentPose() {
   sun.pushTrailPoint(sun.mesh.position);
-  planets.forEach((p) => p.pushTrailPoint(p.root.position));
+  planets.forEach((p, name) => {
+    if (name === "Moon") return;
+    p.pushTrailPoint(p.root.position);
+  });
 }
 
 function hardResetTrails(frames = 2) {
@@ -187,6 +204,45 @@ function hardResetTrails(frames = 2) {
     if (n > 1) requestAnimationFrame(() => step(n - 1));
   };
   step(Math.max(1, Math.floor(frames)));
+}
+
+function triggerTrailReset(frames = 4) {
+  state.pendingTrailFullResetFrames = Math.max(1, Math.floor(frames));
+  hardResetTrails(Math.max(3, frames));
+}
+
+function rebuildAllTrails() {
+  if (!cineParams.trail) return;
+  const scene = engine.getScene();
+  sun.disableTrail?.(scene);
+  planets.forEach((p) => p.disableTrail?.(scene));
+  const galacticTrailFactor = getGalacticTrailLengthFactor(
+    timeParams.orbitSpeedBoost,
+  );
+
+  const sunTrailLength =
+    frameParams.mode === "galactic"
+      ? Math.max(64, Math.floor(cineParams.trailLength * galacticTrailFactor))
+      : Math.max(64, Math.floor(cineParams.trailLength));
+  sun.enableTrail?.(scene, sunTrailLength);
+
+  planets.forEach((planet, name) => {
+    if (name === "Moon") return;
+    const len = getAdaptiveTrailLength(
+      name,
+      frameParams.mode === "galactic"
+        ? cineParams.trailLength * galacticTrailFactor
+        : cineParams.trailLength,
+      timeParams.orbitSpeedBoost,
+      {
+        trailScaleOverride:
+          frameParams.mode === "galactic"
+            ? GALACTIC_TRAIL_SCALE_OVERRIDE
+            : undefined
+      }
+    );
+    planet.enableTrail?.(scene, Math.max(40, Math.floor(len)));
+  });
 }
 
 function getLandingRadius() {
@@ -228,11 +284,14 @@ function setFrameMode(mode: "cinematic" | "galactic") {
   const enabled = mode === "galactic";
   galacticParams.enabled = enabled;
   sun.setGalacticParams({ enabled });
-  // Mode transitions also move camera pose; clear trails in both directions
-  // to avoid visible kinks from viewpoint/frame changes.
-  hardResetTrails(3);
+  state.trailsPausedUntilMs = performance.now() + 1100;
+  // Mode transitions also move camera pose; rebuild trail buffers for hard reset.
+  rebuildAllTrails();
+  triggerTrailReset(5);
   applyAdaptiveTrailLengths();
   applyFrameModeCameraPose(mode);
+  // One more reset after camera/frame blend kicks in to avoid residual kinks.
+  requestAnimationFrame(() => triggerTrailReset(3));
 }
 
 function toggleFrameMode() {
@@ -252,13 +311,13 @@ const { updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths } =
     frameParams,
   });
 
-setupMainGuiBindings({
+  setupMainGuiBindings({
   pane: gui.pane,
   state,
   motionParams,
   cineParams,
   timeParams,
-  trailParams,
+  trailParams: trailParamsClassic,
   galacticParams,
   cameraParams,
   frameParams,
@@ -296,7 +355,7 @@ const planetsResult = await loadPlanets({
     getAdaptiveTrailLength(
       name,
       frameParams.mode === "galactic"
-        ? cineParams.trailLength * 0.5
+        ? cineParams.trailLength * getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost)
         : cineParams.trailLength,
       timeParams.orbitSpeedBoost,
       {
@@ -318,7 +377,7 @@ planets.forEach((planet, name) => {
 if (cineParams.trail) {
   const initialTrailLength =
     frameParams.mode === "galactic"
-      ? cineParams.trailLength * 0.5
+      ? cineParams.trailLength * getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost)
       : cineParams.trailLength;
   sun.enableTrail(
     engine.getScene(),
@@ -332,18 +391,16 @@ const { sunParams, bloomParams } = sunGui;
 const cameraController = new CameraController();
 
 function fitSolarSystem() {
-  const center = sun.mesh.position;
-  const sunRadius = sun.getRenderRadius();
-  let maxR = sunRadius * 2.5;
-  planets.forEach((p) => {
-    const scaledRadius =
-      p.getRenderRadius() * Math.max(0.1, p.mesh?.scale?.x ?? 1);
-    const d = p.root.position.distanceTo(center) + scaledRadius;
-    if (d > maxR) maxR = d;
-  });
-  const fitRadius = Math.max(maxR * 1.15, sunRadius * 3);
+  const target = sun.mesh.position.clone();
+  const landingRadius = getLandingRadius();
+  const deg30 = THREE.MathUtils.degToRad(30);
+  // Keep reset orientation fixed: -Y base, pitched 30deg downward around X.
+  // Distance matches galactic-entry framing.
+  const pos = new THREE.Vector3(0, -Math.cos(deg30), -Math.sin(deg30))
+    .multiplyScalar(landingRadius * 1.5)
+    .add(target);
   engine.setFollowTarget(null);
-  engine.focusOnSphereAnimated(center, fitRadius, 0.55, 1000);
+  (engine as any).animateCameraTo(pos, target, 850);
 }
 
 function applySpeedPreset(index: number) {
@@ -480,6 +537,7 @@ const input = new InputController({
   getSunMesh: () => sun.mesh,
   getPlanetMeshes: () => Array.from(planets.values()).map((p) => p.mesh),
   onPick: (hit) => {
+    if (frameParams.mode === "galactic") return;
     if (!hit) return;
     debugFocusLog({
       tag: "pick",
@@ -529,12 +587,13 @@ registerSimulationTick({
   state,
   timeParams,
   cineParams,
-  trailParams,
+  getTrailParams: getActiveTrailParams,
   cameraParams,
   frameParams,
-  getOrbitRatioNormalized,
+  getOrbitRatioNormalized: (name) =>
+    getOrbitRatioNormalized(name, timeParams.orbitSpeedContrast),
   getPlanetOrbitBoost: (name, boost) =>
-    getPlanetOrbitBoost(name, boost, BASE_VISUAL_SPEED),
+    getPlanetOrbitBoost(name, boost, BASE_VISUAL_SPEED, timeParams.orbitSpeedContrast),
   getOrbitDistanceMultiplier,
   baseVisualRotation: BASE_VISUAL_ROTATION,
   cameraController,

@@ -33,6 +33,8 @@ export class Planet {
   private trail = new PlanetTrailController();
   private orbitVisibilityBoost = 8;
   private trailCurvature = 0.45;
+  private trailSunWeight = 0.1;
+  private trailOrbitBoost = 1.6;
   private perspectiveContrast = 0.25;
   private baseColor = 0xffffff;
   private currentVisualScale = 1;
@@ -42,6 +44,8 @@ export class Planet {
   private axisLine: any = null;
   private earthLayers: EarthLayers | null = null;
   private saturnRings: SaturnRings | null = null;
+  private lastTrailRaw: any = null;
+  private lastTrailOut: any = null;
 
   constructor(name: string, elements: PlanetElements, radiusMeters: number, color: number, sceneScale = 1) {
     this.name = name;
@@ -266,6 +270,8 @@ export class Planet {
       if (opts.rotationMult !== undefined) this.rotationMult = opts.rotationMult;
       if (opts.orbitVisibilityBoost !== undefined) this.orbitVisibilityBoost = Math.max(0.1, opts.orbitVisibilityBoost);
       if (opts.trailCurvature !== undefined) this.trailCurvature = THREE.MathUtils.clamp(opts.trailCurvature, 0, 1);
+      if (opts.trailSunWeight !== undefined) this.trailSunWeight = THREE.MathUtils.clamp(opts.trailSunWeight, 0, 1);
+      if (opts.trailOrbitBoost !== undefined) this.trailOrbitBoost = Math.max(0.1, opts.trailOrbitBoost);
       if (opts.perspectiveContrast !== undefined) this.perspectiveContrast = Math.max(0, opts.perspectiveContrast);
     }
     this.ensureRadius();
@@ -300,7 +306,7 @@ export class Planet {
     this.saturnRings?.setTime(epochMs * 0.001);
     if (!opts?.deferTrailUpdate && this.trail.isEnabled) {
       const trailPoint = this.root.position.clone();
-      this.trail.update(trailPoint);
+      this.pushTrailPoint(trailPoint, sunPos);
     }
   }
 
@@ -340,13 +346,62 @@ export class Planet {
   }
   resetTrail() {
     this.trail.reset();
+    this.lastTrailRaw = null;
+    this.lastTrailOut = null;
+  }
+  setAxisGuideVisible(visible: boolean) {
+    if (!this.axisLine) return;
+    this.axisLine.visible = Boolean(visible);
+  }
+  alignAxisGuideToScreenVertical(camera: any) {
+    if (!this.axisLine || !camera || !this.tiltPivot) return;
+    const cameraUpWorld = new THREE.Vector3(0, 1, 0)
+      .applyQuaternion(camera.quaternion)
+      .normalize();
+    const tiltWorldQ = new THREE.Quaternion();
+    this.tiltPivot.getWorldQuaternion(tiltWorldQ);
+    const localDir = cameraUpWorld.applyQuaternion(tiltWorldQ.clone().invert()).normalize();
+    if (localDir.lengthSq() < 1e-12) return;
+    this.axisLine.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), localDir);
   }
   setTrailRenderOffset(offset: any) {
     this.trail.setRenderOffset(offset);
   }
-  pushTrailPoint(point?: any) {
+  pushTrailPoint(point?: any, sunPoint?: any) {
     if (!this.trail.isEnabled) return;
-    this.trail.update(point ?? this.root.position);
+    const raw = (point ?? this.root.position).clone();
+    if (!this.lastTrailRaw || !this.lastTrailOut) {
+      this.lastTrailRaw = raw.clone();
+      this.lastTrailOut = raw.clone();
+      this.trail.update(raw);
+      return;
+    }
+
+    const seg = raw.clone().sub(this.lastTrailRaw);
+    const segLen = Math.max(1e-6, seg.length());
+    const tangent = seg.clone().multiplyScalar(1 / segLen);
+    const sunVec = sunPoint
+      ? sunPoint.clone().sub(raw)
+      : new THREE.Vector3(0, 0, 0);
+    const lateral = sunVec.sub(tangent.clone().multiplyScalar(sunVec.dot(tangent)));
+    const lateralLen = lateral.length();
+    const lateralDir = lateralLen > 1e-6
+      ? lateral.multiplyScalar(1 / lateralLen)
+      : new THREE.Vector3(0, 1, 0);
+
+    const curvature = THREE.MathUtils.clamp(this.trailCurvature, 0, 1);
+    const sunW = THREE.MathUtils.clamp(this.trailSunWeight, 0, 1);
+    const orbitB = Math.max(0.1, this.trailOrbitBoost);
+    const bendAmp = segLen * curvature * (0.15 + sunW * 1.8) * (0.25 + orbitB * 0.6);
+    const bend = lateralDir.multiplyScalar(Math.min(bendAmp, segLen * 1.5));
+    const target = raw.clone().add(bend);
+
+    const smoothing = THREE.MathUtils.clamp(0.22 + curvature * 0.38, 0.15, 0.72);
+    const out = this.lastTrailOut.clone().lerp(target, smoothing);
+
+    this.trail.update(out);
+    this.lastTrailRaw.copy(raw);
+    this.lastTrailOut.copy(out);
   }
 
   private applyPerspectiveContrast(

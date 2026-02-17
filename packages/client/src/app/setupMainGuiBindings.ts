@@ -21,6 +21,7 @@ export function setupMainGuiBindings(opts: {
   onTrailToggle: (enabled: boolean) => void;
   onTrailLengthChanged: (v: number) => void;
   onOrbitSpeedChanged: () => void;
+  onOrbitContrastChanged: () => void;
   onRotationSpeedChanged: (v: number) => void;
   onGalacticEnabled: (enabled: boolean) => void;
   onGalacticSpeed: (v: number) => void;
@@ -71,6 +72,9 @@ export function setupMainGuiBindings(opts: {
   timeFolder.addBinding(opts.timeParams, 'orbitSpeedBoost', { min: 0.001, max: 30, step: 0.001, label: 'Orbit Speed Boost' }).on('change', () => {
     opts.onOrbitSpeedChanged();
   });
+  timeFolder.addBinding(opts.timeParams, 'orbitSpeedContrast', { min: 0.2, max: 1.2, step: 0.01, label: 'Orbit Speed Contrast' }).on('change', () => {
+    opts.onOrbitContrastChanged();
+  });
   timeFolder.addBinding(opts.timeParams, 'rotationSpeedBoost', { min: 0.2, max: 30, step: 0.1, label: 'rotation speed boost' }).on('change', (ev: any) => {
     opts.onRotationSpeedChanged(ev.value);
   });
@@ -88,7 +92,7 @@ export function setupMainGuiBindings(opts: {
   galacticFolder.addBinding(opts.galacticParams, 'speedScale', { min: 0, max: 100, step: 0.1, label: 'Galactic Drift Strength' }).on('change', (ev: any) => {
     opts.onGalacticSpeed(ev.value);
   });
-  galacticFolder.addBinding(opts.galacticParams, 'radiusScale', { min: 1, max: 12, step: 0.1, label: 'galactic radius' }).on('change', (ev: any) => {
+  galacticFolder.addBinding(opts.galacticParams, 'radiusScale', { min: 1, max: 120, step: 0.1, label: 'galactic radius' }).on('change', (ev: any) => {
     opts.onGalacticRadius(ev.value);
   });
   galacticFolder.addBinding(opts.galacticParams, 'tiltDeg', { min: -45, max: 45, step: 1, label: 'galactic tilt (deg)' }).on('change', (ev: any) => {

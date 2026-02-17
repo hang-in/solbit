@@ -19,7 +19,7 @@ export const GALACTIC_FRAME_DEFAULTS: GalacticFrameConfig = {
   eclipticToGalacticTiltDeg: 60.2,
   ascendingNodeDeg: 282.86,
   precessionDegPerYear: 0.02,
-  helixAmplitudeRatio: 0.045,
+  helixAmplitudeRatio: 0.06,
   helixCyclesPerYear: 1.2
 };
 

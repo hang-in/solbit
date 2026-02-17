@@ -1,5 +1,5 @@
 import { formatScaleInfo, galacticRadiusScaleToRadius, galacticSpeedScaleToBoost, worldScaleToUnitsPerMeter } from '../config/cinematic.js';
-import { PHYSICAL_RADII_METERS, getAdaptiveTrailLength, getSyntheticRadiusMeters } from './visualMath.js';
+import { PHYSICAL_RADII_METERS, getAdaptiveTrailLength, getGalacticTrailLengthFactor, getSyntheticRadiusMeters } from './visualMath.js';
 
 export function createMainGuiCallbacks(opts: {
   engine: any;
@@ -25,7 +25,9 @@ export function createMainGuiCallbacks(opts: {
     Pluto: 25
   };
   const getEffectiveTrailLength = () =>
-    opts.frameParams?.mode === 'galactic' ? opts.cineParams.trailLength * 0.5 : opts.cineParams.trailLength;
+    opts.frameParams?.mode === 'galactic'
+      ? opts.cineParams.trailLength * getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost)
+      : opts.cineParams.trailLength;
 
   return {
     onTimeScaleChanged: (v: number) => {
@@ -55,6 +57,7 @@ export function createMainGuiCallbacks(opts: {
       if (enabled) opts.sun.enableTrail(opts.engine.getScene(), Math.max(64, Math.floor(getEffectiveTrailLength())));
       else opts.sun.disableTrail(opts.engine.getScene());
       opts.planets().forEach((p) => {
+        if (p.name === 'Moon') return;
         if (enabled) {
           p.enableTrail(
             opts.engine.getScene(),
@@ -67,11 +70,14 @@ export function createMainGuiCallbacks(opts: {
       });
     },
     onTrailLengthChanged: (v: number) => {
-      const effective = opts.frameParams?.mode === 'galactic' ? v * 0.5 : v;
+      const effective = opts.frameParams?.mode === 'galactic'
+        ? v * getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost)
+        : v;
       opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(effective)));
       opts.applyAdaptiveTrailLengths();
     },
     onOrbitSpeedChanged: () => opts.applyAdaptiveTrailLengths(),
+    onOrbitContrastChanged: () => opts.applyAdaptiveTrailLengths(),
     onRotationSpeedChanged: (v: number) => opts.sun.setRotationMultiplier(opts.baseVisualRotation * v),
     onGalacticEnabled: (enabled: boolean) => {
       opts.setFrameMode(enabled ? 'galactic' : 'cinematic');

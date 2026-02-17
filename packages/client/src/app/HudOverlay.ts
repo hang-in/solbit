@@ -1,6 +1,7 @@
 export type SpeedPreset = {
   label: string;
   value: number;
+  symbol: 'L' | 'M' | 'H';
 };
 
 export function createHudOverlay(opts: {
@@ -77,8 +78,15 @@ export function createHudOverlay(opts: {
   rendererLine.style.font = '600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
   rendererLine.style.textAlign = 'right';
   rendererLine.textContent = 'WebGPU';
+  const frameLine = document.createElement('div');
+  frameLine.style.marginTop = '3px';
+  frameLine.style.color = 'rgba(205, 223, 255, 0.9)';
+  frameLine.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  frameLine.style.textAlign = 'right';
+  frameLine.textContent = 'Classic';
 
   panel.appendChild(rendererLine);
+  panel.appendChild(frameLine);
   opts.root.appendChild(panel);
 
   const bottomStack = document.createElement('div');
@@ -129,6 +137,7 @@ export function createHudOverlay(opts: {
   return {
     setFrame(mode: 'cinematic' | 'galactic') {
       const isGalactic = mode === 'galactic';
+      frameLine.textContent = isGalactic ? 'Galactic' : 'Classic';
       modeBtn.textContent = isGalactic ? 'G' : 'C';
       modeBtn.style.borderColor = isGalactic ? 'rgba(125, 233, 188, 0.7)' : 'rgba(255, 187, 114, 0.65)';
       modeBtn.style.background = isGalactic ? 'rgba(12, 82, 58, 0.84)' : 'rgba(87, 44, 17, 0.84)';
@@ -139,13 +148,11 @@ export function createHudOverlay(opts: {
       rendererLine.textContent = k === 'webgl' ? 'WebGL' : 'WebGPU';
     },
     setSpeed(preset: SpeedPreset) {
-      let symbol = 'L';
-      if (preset.value >= 1.0) symbol = 'H';
-      else if (preset.value >= 0.5) symbol = 'M';
+      const symbol = preset.symbol ?? 'L';
       speedBtn.textContent = symbol;
       speedBtn.style.borderColor = symbol === 'H' ? 'rgba(255, 128, 128, 0.75)' : symbol === 'M' ? 'rgba(255, 214, 122, 0.75)' : 'rgba(88, 191, 255, 0.6)';
       speedBtn.style.background = symbol === 'H' ? 'rgba(106, 20, 20, 0.84)' : symbol === 'M' ? 'rgba(110, 78, 18, 0.84)' : 'rgba(17, 60, 84, 0.82)';
-      speedBtn.style.color = symbol === 'H' ? '#ffd1d1' : symbol === 'M' ? '#ffeab8' : '#b7e7ff';
+      speedBtn.style.color = symbol === 'L' ? '#b7e7ff' : symbol === 'M' ? '#ffeab8' : '#ffd1d1';
     }
   };
 }

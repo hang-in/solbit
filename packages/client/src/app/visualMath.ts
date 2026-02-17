@@ -83,14 +83,22 @@ export function getSyntheticRadiusMeters(name: string, earthRadiusMeters: number
   return earthRadiusMeters * Math.pow(ratio, 1 / p);
 }
 
-export function getOrbitRatioNormalized(name: string) {
+export function getOrbitRatioNormalized(name: string, contrast = 1) {
   const ratio = ORBIT_SPEED_RATIO[name] ?? 1;
-  return Math.pow(Math.max(0.01, ratio), ORBIT_RATIO_EXP);
+  const raw = Math.pow(Math.max(0.01, ratio), ORBIT_RATIO_EXP);
+  const k = Math.max(0, contrast);
+  // k=1 -> original mapping, k<1 -> compressed inner/outer speed gap, k>1 -> expanded gap.
+  return 1 + (raw - 1) * k;
 }
 
-export function getPlanetOrbitBoost(name: string, orbitSpeedBoost: number, baseVisualSpeed: number) {
+export function getPlanetOrbitBoost(
+  name: string,
+  orbitSpeedBoost: number,
+  baseVisualSpeed: number,
+  orbitSpeedContrast = 1
+) {
   const perPlanetScale = PLANET_ORBIT_SPEED_SCALE[name] ?? 1;
-  return baseVisualSpeed * getOrbitRatioNormalized(name) * orbitSpeedBoost * perPlanetScale;
+  return baseVisualSpeed * getOrbitRatioNormalized(name, orbitSpeedContrast) * orbitSpeedBoost * perPlanetScale;
 }
 
 export function getOrbitDistanceMultiplier(name: string, distanceScaleFactor: number) {
@@ -112,18 +120,29 @@ export function getAdaptiveTrailLength(
     trailScaleOverride?: Record<string, number>;
   }
 ) {
+  const moonGalacticOverride = name === 'Moon' && opts?.trailScaleOverride?.Moon !== undefined;
   const speed = getOrbitRatioNormalized(name) * (PLANET_ORBIT_SPEED_SCALE[name] ?? 1);
   const speedSafe = Math.max(0.05, speed);
   const slowLongFactor = Math.pow(1 / speedSafe, 0.9);
   const bodyWeight = opts?.trailScaleOverride?.[name] ?? PLANET_TRAIL_LENGTH_SCALE[name] ?? 1;
   const globalSpeedComp = Math.pow(Math.max(orbitSpeedBoost, 0.1), 0.25);
   const raw = (trailLength * slowLongFactor * bodyWeight) / globalSpeedComp;
+  if (moonGalacticOverride) {
+    // Keep lunar trail around local Earth-Moon motion, not long heliocentric arcs.
+    return Math.max(8, Math.min(20, Math.floor(raw)));
+  }
   const minLen = Math.max(40, Math.floor(trailLength * 0.35));
   const maxLen = Math.max(
     minLen + 16,
     Math.min(20000, Math.floor(trailLength * Math.max(5.2, bodyWeight * 1.2)))
   );
   return Math.max(minLen, Math.min(maxLen, Math.floor(raw)));
+}
+
+export function getGalacticTrailLengthFactor(orbitSpeedBoost: number) {
+  if (orbitSpeedBoost >= 1.0) return 0.03; // H
+  if (orbitSpeedBoost >= 0.35) return 0.05; // M
+  return 0.07; // L
 }
 
 export function computeSunVisualRadius(opts: {

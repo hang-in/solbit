@@ -63,7 +63,7 @@ export function registerSimulationTick(opts: {
   state: any;
   timeParams: any;
   cineParams: any;
-  trailParams: any;
+  getTrailParams: () => any;
   cameraParams: any;
   frameParams: any;
   getOrbitRatioNormalized: (name: string) => number;
@@ -81,6 +81,10 @@ export function registerSimulationTick(opts: {
   let acc = 0;
   let last = performance.now();
   let renderFrameBlend = opts.frameParams.mode === 'galactic' ? 1 : 0;
+  let lastFrameMode = opts.frameParams.mode;
+  let modeSwitchTrailHoldFrames = 0;
+  let modeSwitchTrailHoldUntilSettled = false;
+  let seedTrailsAfterRelease = false;
   let focusDebugFramesRemaining = 0;
   let focusDebugBody = '';
   let lastFocusSampleLogMs = -1e9;
@@ -90,28 +94,59 @@ export function registerSimulationTick(opts: {
   const planetRawPositions = new Map<string, any>();
 
   opts.engine.onTick((dt: number) => {
+    const trailParams = opts.getTrailParams();
+    const galacticDriftTimeScale = opts.frameParams.mode === 'galactic' ? 0.1 : 1.0;
+    const galacticCurveTimeScale = opts.frameParams.mode === 'galactic' ? 0.55 : 1.0;
+    if (opts.frameParams.mode !== lastFrameMode) {
+      lastFrameMode = opts.frameParams.mode;
+      modeSwitchTrailHoldFrames = 8;
+      modeSwitchTrailHoldUntilSettled = true;
+      seedTrailsAfterRelease = false;
+      // Hard clear immediately when mode value changes, independent of UI path.
+      opts.sun.resetTrail?.();
+      opts.planets.forEach((planet) => planet.resetTrail?.());
+    }
     if (focusCameraEnabled) opts.cameraController.tickFocusGrace(dt);
     const targetSyncedTime = opts.sync.getSyncedTime();
     const deltaSimSeconds = Math.max(0, dt / 1000) * opts.engine.getTimeScale();
     visualEpochMs += deltaSimSeconds * 1000;
     visualEpochMs += (targetSyncedTime - visualEpochMs) * 0.02;
+    const galacticEpochMs = visualEpochMs * galacticCurveTimeScale;
 
     opts.state.syncedTime = visualEpochMs;
     opts.state.syncedTimeStr = new Date(visualEpochMs).toISOString().replace('T', ' ').replace('Z', ' UTC');
     opts.sun.setSyncedTime(visualEpochMs);
+    const pendingTrailResetFrames = Math.max(0, Number(opts.state.pendingTrailFullResetFrames ?? 0));
+    const trailsPaused =
+      performance.now() < Math.max(0, Number(opts.state.trailsPausedUntilMs ?? 0));
 
-    opts.sun.update(deltaSimSeconds, opts.getOrbitRatioNormalized('Sun') * opts.timeParams.orbitSpeedBoost, {
-      perspectiveBaseScale: opts.trailParams.perspectiveBaseScale,
-      perspectiveContrast: opts.trailParams.perspectiveContrast
-    });
+    opts.sun.update(
+      deltaSimSeconds,
+      opts.getOrbitRatioNormalized('Sun') * opts.timeParams.orbitSpeedBoost * galacticDriftTimeScale,
+      {
+      perspectiveBaseScale: trailParams.perspectiveBaseScale,
+      perspectiveContrast: trailParams.perspectiveContrast
+      }
+    );
 
     const sunWorldPos = opts.sun.mesh.position.clone();
     const blendK = 1 - Math.exp(-Math.max(0, dt) / 320);
     const targetBlend = opts.frameParams.mode === 'galactic' ? 1 : 0;
     renderFrameBlend = THREE.MathUtils.lerp(renderFrameBlend, targetBlend, blendK);
+    if (modeSwitchTrailHoldUntilSettled && Math.abs(renderFrameBlend - targetBlend) <= 0.015) {
+      modeSwitchTrailHoldUntilSettled = false;
+      seedTrailsAfterRelease = true;
+    }
+    const holdTrails =
+      trailsPaused ||
+      pendingTrailResetFrames > 0 ||
+      modeSwitchTrailHoldFrames > 0 ||
+      modeSwitchTrailHoldUntilSettled;
     const sunRenderRaw = sunWorldPos.clone().multiplyScalar(renderFrameBlend);
     opts.sun.mesh.position.copy(sunRenderRaw);
-    opts.sun.pushTrailPoint(sunRenderRaw);
+    if (!holdTrails) {
+      opts.sun.pushTrailPoint(sunRenderRaw);
+    }
 
     const now = performance.now();
     frames += 1;
@@ -131,11 +166,11 @@ export function registerSimulationTick(opts: {
       // rotationMult is per-body and tied to the same orbit boost chain below.
       rotationMult: 1,
       orbitVisibilityBoost: opts.timeParams.orbitVisibilityBoost,
-      trailCurvature: opts.trailParams.trailCurvature,
-      trailSunWeight: opts.trailParams.trailSunWeight,
-      trailOrbitBoost: opts.trailParams.trailOrbitBoost,
-      perspectiveContrast: opts.trailParams.perspectiveContrast,
-      perspectiveBaseScale: opts.trailParams.perspectiveBaseScale
+      trailCurvature: trailParams.trailCurvature,
+      trailSunWeight: trailParams.trailSunWeight,
+      trailOrbitBoost: trailParams.trailOrbitBoost,
+      perspectiveContrast: trailParams.perspectiveContrast,
+      perspectiveBaseScale: trailParams.perspectiveBaseScale
     };
 
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
@@ -159,7 +194,7 @@ export function registerSimulationTick(opts: {
       if (renderFrameBlend > 1e-4) {
         const localOrbit = rawPos.clone().sub(sunRenderRaw);
         const { frameRotation, galacticForward } = getGalacticFrameTransforms(
-          visualEpochMs,
+          galacticEpochMs,
           GALACTIC_FRAME_DEFAULTS
         );
         const rotatedLocal = localOrbit.clone().applyQuaternion(frameRotation);
@@ -167,7 +202,7 @@ export function registerSimulationTick(opts: {
         const helixOffset = computeHelixOffset({
           localOrbit: rotatedLocal,
           orbitRadius,
-          epochMs: visualEpochMs,
+          epochMs: galacticEpochMs,
           config: GALACTIC_FRAME_DEFAULTS,
           forward: galacticForward
         });
@@ -217,8 +252,23 @@ export function registerSimulationTick(opts: {
       const rawPos = planetRawPositions.get(name);
       if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
       planet.setTrailRenderOffset(originOffset);
-      if (rawPos) planet.pushTrailPoint(rawPos);
+      if (name !== 'Moon' && !holdTrails && rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
     });
+    if (holdTrails) {
+      opts.sun.resetTrail?.();
+      opts.planets.forEach((planet) => planet.resetTrail?.());
+      opts.state.pendingTrailFullResetFrames = pendingTrailResetFrames - 1;
+      modeSwitchTrailHoldFrames = Math.max(0, modeSwitchTrailHoldFrames - 1);
+    }
+    if (!holdTrails && seedTrailsAfterRelease) {
+      opts.sun.pushTrailPoint(sunRenderRaw);
+      opts.planets.forEach((planet, name) => {
+        if (name === 'Moon') return;
+        const rawPos = planetRawPositions.get(name);
+        if (rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
+      });
+      seedTrailsAfterRelease = false;
+    }
     const sunSceneWorldPos = opts.sun.mesh.getWorldPosition(new THREE.Vector3());
     // Default: no eclipse shadow attenuation.
     opts.planets.forEach((planet) => {

@@ -75,6 +75,6 @@ export const CINEMATIC_DEFAULTS = {
   perspectiveContrast: 1.3,
   galacticEnabled: true,
   galacticSpeedScale: 3,
-  galacticRadiusScale: 2,
+  galacticRadiusScale: 10,
   galacticTiltDeg: 8
 } as const;
