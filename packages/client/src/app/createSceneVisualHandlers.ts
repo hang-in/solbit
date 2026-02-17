@@ -10,15 +10,27 @@ export function createSceneVisualHandlers(opts: {
   timeParams: any;
   frameParams: any;
 }) {
+  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
+  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
   const GALACTIC_TRAIL_SCALE_OVERRIDE: Record<string, number> = {
     Saturn: 12,
     Uranus: 12,
     Neptune: 12,
     Pluto: 25
   };
-  const getEffectiveTrailLength = () =>
+  const getEffectivePlanetTrailLength = () =>
     opts.frameParams?.mode === 'galactic'
-      ? opts.cineParams.trailLength * getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost)
+      ? opts.cineParams.trailLength *
+        getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
+        getGalacticPlanetTrailModeMult(opts.timeParams.orbitSpeedBoost)
+      : opts.cineParams.trailLength;
+  const getEffectiveSunTrailLength = () =>
+    opts.frameParams?.mode === 'galactic'
+      ? opts.cineParams.trailLength *
+        getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
+        getGalacticSunTrailModeMult(opts.timeParams.orbitSpeedBoost)
       : opts.cineParams.trailLength;
 
   const updateCameraBounds = () => {
@@ -47,7 +59,7 @@ export function createSceneVisualHandlers(opts: {
 
   const applyAdaptiveTrailLengths = () => {
     if (!opts.cineParams.trail) return;
-    const effectiveTrailLength = getEffectiveTrailLength();
+    const effectiveTrailLength = getEffectivePlanetTrailLength();
     opts.planets().forEach((p, name) => {
       if (name === 'Moon') return;
       p.setTrailLength(
@@ -57,7 +69,7 @@ export function createSceneVisualHandlers(opts: {
         })
       );
     });
-    opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(effectiveTrailLength)));
+    opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(getEffectiveSunTrailLength())));
   };
 
   return { updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths };

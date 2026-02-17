@@ -57,13 +57,19 @@ export function createTrailController(params: {
     const scene = engine.getScene();
     sun.disableTrail?.(scene);
     getPlanets().forEach((p) => p.disableTrail?.(scene));
-    const galacticTrailFactor = getGalacticTrailLengthFactor(
-      timeParams.orbitSpeedBoost,
-    );
+    const galacticTrailFactor = getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost);
+    const galacticPlanetTrailLength =
+      cineParams.trailLength *
+      galacticTrailFactor *
+      getGalacticPlanetTrailModeMult(timeParams.orbitSpeedBoost);
+    const galacticSunTrailLength =
+      cineParams.trailLength *
+      galacticTrailFactor *
+      getGalacticSunTrailModeMult(timeParams.orbitSpeedBoost);
 
     const sunTrailLength =
       frameParams.mode === "galactic"
-        ? Math.max(64, Math.floor(cineParams.trailLength * galacticTrailFactor))
+        ? Math.max(64, Math.floor(galacticSunTrailLength))
         : Math.max(64, Math.floor(cineParams.trailLength));
     sun.enableTrail?.(scene, sunTrailLength);
 
@@ -72,7 +78,7 @@ export function createTrailController(params: {
       const len = getAdaptiveTrailLength(
         name,
         frameParams.mode === "galactic"
-          ? cineParams.trailLength * galacticTrailFactor
+          ? galacticPlanetTrailLength
           : cineParams.trailLength,
         timeParams.orbitSpeedBoost,
         {
@@ -94,3 +100,7 @@ export function createTrailController(params: {
     rebuildAllTrails,
   };
 }
+  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
+  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only

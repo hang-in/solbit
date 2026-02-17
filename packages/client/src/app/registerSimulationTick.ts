@@ -169,6 +169,8 @@ export function registerSimulationTick(opts: {
       trailCurvature: trailParams.trailCurvature,
       trailSunWeight: trailParams.trailSunWeight,
       trailOrbitBoost: trailParams.trailOrbitBoost,
+      // Extra trail damping for H preset to reduce frame-drop induced warping.
+      trailDamping: opts.timeParams.orbitSpeedBoost >= 3 ? 0.78 : 1,
       perspectiveContrast: trailParams.perspectiveContrast,
       perspectiveBaseScale: trailParams.perspectiveBaseScale
     };

@@ -35,6 +35,7 @@ export class Planet {
   private trailCurvature = 0.45;
   private trailSunWeight = 0.1;
   private trailOrbitBoost = 1.6;
+  private trailDamping = 1;
   private perspectiveContrast = 0.25;
   private baseColor = 0xffffff;
   private currentVisualScale = 1;
@@ -301,6 +302,7 @@ export class Planet {
       trailCurvature?: number;
       trailSunWeight?: number;
       trailOrbitBoost?: number;
+      trailDamping?: number;
       perspectiveContrast?: number;
       perspectiveBaseScale?: number;
       deferTrailUpdate?: boolean;
@@ -316,6 +318,7 @@ export class Planet {
       if (opts.trailCurvature !== undefined) this.trailCurvature = THREE.MathUtils.clamp(opts.trailCurvature, 0, 1);
       if (opts.trailSunWeight !== undefined) this.trailSunWeight = THREE.MathUtils.clamp(opts.trailSunWeight, 0, 1);
       if (opts.trailOrbitBoost !== undefined) this.trailOrbitBoost = Math.max(0.1, opts.trailOrbitBoost);
+      if (opts.trailDamping !== undefined) this.trailDamping = THREE.MathUtils.clamp(opts.trailDamping, 0.2, 1);
       if (opts.perspectiveContrast !== undefined) this.perspectiveContrast = Math.max(0, opts.perspectiveContrast);
     }
     this.ensureRadius();
@@ -442,14 +445,38 @@ export class Planet {
     const curvature = THREE.MathUtils.clamp(this.trailCurvature, 0, 1);
     const sunW = THREE.MathUtils.clamp(this.trailSunWeight, 0, 1);
     const orbitB = Math.max(0.1, this.trailOrbitBoost);
-    const bendAmp = segLen * curvature * (0.15 + sunW * 1.8) * (0.25 + orbitB * 0.6);
-    const bend = lateralDir.multiplyScalar(Math.min(bendAmp, segLen * 1.5));
+    const bendAmp =
+      segLen *
+      curvature *
+      (0.15 + sunW * 1.8) *
+      (0.25 + orbitB * 0.6) *
+      this.trailDamping;
+    // At high speed presets, inner planets can over-bend. Cap bend by current orbit radius.
+    const orbitRadius =
+      sunPoint && raw
+        ? Math.max(1e-6, raw.distanceTo(sunPoint))
+        : Math.max(1e-6, raw.length());
+    const orbitScaledCap = orbitRadius * 0.025;
+    const bend = lateralDir.multiplyScalar(
+      Math.min(bendAmp, segLen * 1.5, orbitScaledCap)
+    );
     const target = raw.clone().add(bend);
 
-    const smoothing = THREE.MathUtils.clamp(0.22 + curvature * 0.38, 0.15, 0.72);
-    const out = this.lastTrailOut.clone().lerp(target, smoothing);
-
-    this.trail.update(out);
+    const smoothing = THREE.MathUtils.clamp(0.20 + curvature * 0.34, 0.14, 0.62);
+    const prevOut = this.lastTrailOut.clone();
+    const out = prevOut.clone().lerp(target, smoothing);
+    // Frame drops can create very large segment jumps in high-speed presets.
+    // Split a long segment into a few sub-steps so trails remain visually stable.
+    const maxSegLen = Math.max(1e-6, orbitRadius * 0.015);
+    const subSteps = THREE.MathUtils.clamp(Math.ceil(segLen / maxSegLen), 1, 6);
+    if (subSteps <= 1) {
+      this.trail.update(out);
+    } else {
+      for (let i = 1; i <= subSteps; i++) {
+        const t = i / subSteps;
+        this.trail.update(prevOut.clone().lerp(out, t));
+      }
+    }
     this.lastTrailRaw.copy(raw);
     this.lastTrailOut.copy(out);
   }

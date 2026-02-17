@@ -281,9 +281,18 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
 
   const state: SpaceBackgroundParams = { ...DEFAULT_SPACE_BACKGROUND_PARAMS };
   const mobileViewport = isMobileViewport();
-  if (mobileViewport) {
+  const enforceMobileVisibilityProfile = () => {
+    if (!mobileViewport) return;
+    // Keep mobile GPU load low but guarantee visible background layers.
+    state.starsEnabled = true;
+    state.starsFrontEnabled = true;
     state.starsBackEnabled = false;
-  }
+    state.starsFrontCount = Math.max(800, state.starsFrontCount);
+    state.starsIntensity = Math.max(2.8, state.starsIntensity);
+    state.starsThreshold = Math.min(0.8, state.starsThreshold);
+    state.nebulaIntensity = Math.max(1.1, state.nebulaIntensity);
+  };
+  enforceMobileVisibilityProfile();
   const canvasBg = createCanvasBackground();
   scene.background = canvasBg.texture;
 
@@ -316,9 +325,7 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
 
   const setParams = (patch: Partial<SpaceBackgroundParams>) => {
     Object.assign(state, patch);
-    if (mobileViewport) {
-      state.starsBackEnabled = false;
-    }
+    enforceMobileVisibilityProfile();
     canvasDirty = true;
   };
 
@@ -385,7 +392,7 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
           state.starsBackEnabled = mobileViewport ? false : savedCinematicStarsBackEnabled;
           state.starsFrontCount = savedCinematicStarsFrontCount;
         }
-        if (mobileViewport) state.starsBackEnabled = false;
+        enforceMobileVisibilityProfile();
         frameMode = mode;
         canvasDirty = true;
         console.log('[SPACE BG DEBUG] setFrameMode', mode, snapshot());
@@ -449,7 +456,7 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
         state.starsBackEnabled = mobileViewport ? false : savedCinematicStarsBackEnabled;
         state.starsFrontCount = savedCinematicStarsFrontCount;
       }
-      if (mobileViewport) state.starsBackEnabled = false;
+      enforceMobileVisibilityProfile();
       frameMode = mode;
       canvasDirty = true;
     },

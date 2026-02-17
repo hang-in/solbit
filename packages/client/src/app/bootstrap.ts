@@ -18,6 +18,10 @@ export async function loadPlanetsAndInitScene(params: {
   ) => number;
   getGalacticTrailLengthFactor: (orbitSpeedBoost: number) => number;
 }) {
+  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
+  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
   const {
     engine,
     sun,
@@ -40,7 +44,8 @@ export async function loadPlanetsAndInitScene(params: {
         name,
         frameParams.mode === "galactic"
           ? cineParams.trailLength *
-              getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost)
+              getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost) *
+              getGalacticPlanetTrailModeMult(timeParams.orbitSpeedBoost)
           : cineParams.trailLength,
         timeParams.orbitSpeedBoost,
         {
@@ -65,7 +70,8 @@ export async function loadPlanetsAndInitScene(params: {
     const initialTrailLength =
       frameParams.mode === "galactic"
         ? cineParams.trailLength *
-          getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost)
+          getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost) *
+          getGalacticSunTrailModeMult(timeParams.orbitSpeedBoost)
         : cineParams.trailLength;
     sun.enableTrail(
       engine.getScene(),

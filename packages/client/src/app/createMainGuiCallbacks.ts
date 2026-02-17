@@ -18,15 +18,27 @@ export function createMainGuiCallbacks(opts: {
   toggleFrameMode: () => void;
   setFrameMode: (mode: 'cinematic' | 'galactic') => void;
 }) {
+  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
+  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
   const GALACTIC_TRAIL_SCALE_OVERRIDE: Record<string, number> = {
     Saturn: 12,
     Uranus: 12,
     Neptune: 12,
     Pluto: 25
   };
-  const getEffectiveTrailLength = () =>
+  const getEffectivePlanetTrailLength = () =>
     opts.frameParams?.mode === 'galactic'
-      ? opts.cineParams.trailLength * getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost)
+      ? opts.cineParams.trailLength *
+        getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
+        getGalacticPlanetTrailModeMult(opts.timeParams.orbitSpeedBoost)
+      : opts.cineParams.trailLength;
+  const getEffectiveSunTrailLength = () =>
+    opts.frameParams?.mode === 'galactic'
+      ? opts.cineParams.trailLength *
+        getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
+        getGalacticSunTrailModeMult(opts.timeParams.orbitSpeedBoost)
       : opts.cineParams.trailLength;
 
   return {
@@ -54,14 +66,14 @@ export function createMainGuiCallbacks(opts: {
     onBaseSizeChanged: () => opts.applySunVisualScale(),
     onSunScaleChanged: () => opts.applySunVisualScale(),
     onTrailToggle: (enabled: boolean) => {
-      if (enabled) opts.sun.enableTrail(opts.engine.getScene(), Math.max(64, Math.floor(getEffectiveTrailLength())));
+      if (enabled) opts.sun.enableTrail(opts.engine.getScene(), Math.max(64, Math.floor(getEffectiveSunTrailLength())));
       else opts.sun.disableTrail(opts.engine.getScene());
       opts.planets().forEach((p) => {
         if (p.name === 'Moon') return;
         if (enabled) {
           p.enableTrail(
             opts.engine.getScene(),
-            getAdaptiveTrailLength(p.name, getEffectiveTrailLength(), opts.timeParams.orbitSpeedBoost, {
+            getAdaptiveTrailLength(p.name, getEffectivePlanetTrailLength(), opts.timeParams.orbitSpeedBoost, {
               trailScaleOverride: opts.frameParams?.mode === 'galactic' ? GALACTIC_TRAIL_SCALE_OVERRIDE : undefined
             })
           );
@@ -70,10 +82,12 @@ export function createMainGuiCallbacks(opts: {
       });
     },
     onTrailLengthChanged: (v: number) => {
-      const effective = opts.frameParams?.mode === 'galactic'
-        ? v * getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost)
+      const sunEffective = opts.frameParams?.mode === 'galactic'
+        ? v *
+          getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
+          getGalacticSunTrailModeMult(opts.timeParams.orbitSpeedBoost)
         : v;
-      opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(effective)));
+      opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(sunEffective)));
       opts.applyAdaptiveTrailLengths();
     },
     onOrbitSpeedChanged: () => opts.applyAdaptiveTrailLengths(),

@@ -141,7 +141,7 @@ export function getAdaptiveTrailLength(
 
 export function getGalacticTrailLengthFactor(orbitSpeedBoost: number) {
   if (orbitSpeedBoost >= 1.0) return 0.03; // H
-  if (orbitSpeedBoost >= 0.35) return 0.05; // M
+  if (orbitSpeedBoost >= 0.35) return 0.15; // M (x3)
   return 0.07; // L
 }
 
