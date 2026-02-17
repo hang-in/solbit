@@ -49,8 +49,13 @@ function debugFocusLog(payload: Record<string, any>) {
 function isMobileViewport() {
   if (typeof window === "undefined") return false;
   const coarse = window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
-  const narrow = window.matchMedia?.("(max-width: 900px)")?.matches ?? false;
-  return coarse || narrow;
+  const narrow = window.matchMedia?.("(max-width: 1024px)")?.matches ?? false;
+  const touch = (navigator as any)?.maxTouchPoints > 0;
+  const uaMobile =
+    /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent ?? "",
+    );
+  return coarse || narrow || touch || uaMobile;
 }
 
 const app = document.getElementById("app")!;
@@ -223,14 +228,9 @@ function setFrameMode(mode: "cinematic" | "galactic") {
   const enabled = mode === "galactic";
   galacticParams.enabled = enabled;
   sun.setGalacticParams({ enabled });
-  if (mode === "galactic") {
-    // Galactic entry: force-clear trail buffers over a few frames to avoid carry-over traces.
-    hardResetTrails(3);
-  } else {
-    // Classic: keep immediate continuity after toggle.
-    resetAllTrails();
-    reseedAllTrailsFromCurrentPose();
-  }
+  // Mode transitions also move camera pose; clear trails in both directions
+  // to avoid visible kinks from viewpoint/frame changes.
+  hardResetTrails(3);
   applyAdaptiveTrailLengths();
   applyFrameModeCameraPose(mode);
 }

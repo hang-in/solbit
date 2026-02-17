@@ -53,6 +53,15 @@ export function installCornerGizmoOverlay(opts: {
   getCamera?: () => any;
   getControls?: () => any;
 }) {
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+  const narrow = window.matchMedia?.('(max-width: 1024px)')?.matches ?? false;
+  const touch = (navigator as any)?.maxTouchPoints > 0;
+  const uaMobile =
+    /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent ?? ''
+    );
+  if (coarse || narrow || touch || uaMobile) return;
+
   const host = document.createElement('div');
   host.style.position = 'fixed';
   host.style.left = '14px';

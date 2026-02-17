@@ -28,6 +28,8 @@ export class Planet {
   private lastSizePower = -1;
   private orbitSpeedX = 1;
   private rotationMult = 1;
+  private orbitEffMs: number | null = null;
+  private orbitRefEpochMs: number | null = null;
   private trail = new PlanetTrailController();
   private orbitVisibilityBoost = 8;
   private trailCurvature = 0.45;
@@ -269,7 +271,17 @@ export class Planet {
     this.ensureRadius();
     const orbitProfileBoost = Math.max(0, opts?.orbitProfileBoost ?? 1);
     const orbitDistanceMultiplier = Math.max(0.1, opts?.orbitDistanceMultiplier ?? 1);
-    const effMs = EPOCH_MS + (epochMs - EPOCH_MS) * this.orbitSpeedX * this.orbitVisibilityBoost * orbitProfileBoost;
+    const orbitMult = this.orbitSpeedX * this.orbitVisibilityBoost * orbitProfileBoost;
+    if (this.orbitEffMs === null || this.orbitRefEpochMs === null) {
+      // Initialize from absolute phase once, then integrate continuously to avoid jumps on speed changes.
+      this.orbitRefEpochMs = epochMs;
+      this.orbitEffMs = EPOCH_MS + (epochMs - EPOCH_MS) * orbitMult;
+    } else {
+      const dtEpochMs = Math.max(0, epochMs - this.orbitRefEpochMs);
+      this.orbitEffMs += dtEpochMs * orbitMult;
+      this.orbitRefEpochMs = epochMs;
+    }
+    const effMs = this.orbitEffMs;
     const p = getOrbitPosition(this.elements, effMs);
     const scaledPos = scaleOrbitPositionLog(p, this.logScaleFactor);
     const scaled = new THREE.Vector3(scaledPos.x, scaledPos.y, scaledPos.z).multiplyScalar(orbitDistanceMultiplier);

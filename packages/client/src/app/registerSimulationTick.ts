@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { scaleOrbitRadiusPower } from '../entities/scale.js';
+import {
+  GALACTIC_FRAME_DEFAULTS,
+  computeHelixOffset,
+  getGalacticFrameTransforms,
+  getOrbitRadiusForPlanet
+} from './galacticFrame.js';
 
 function v3(v: any) {
   return { x: Number(v?.x ?? 0), y: Number(v?.y ?? 0), z: Number(v?.z ?? 0) };
@@ -138,6 +144,7 @@ export function registerSimulationTick(opts: {
       const orbitProfileBoost = opts.getPlanetOrbitBoost(name, opts.timeParams.orbitSpeedBoost);
       planet.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
+        deferTrailUpdate: true,
         orbitProfileBoost,
         orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier(name, opts.cineParams.distanceScaleFactor),
         // Keep spin/orbit relation stable for each body:
@@ -148,7 +155,29 @@ export function registerSimulationTick(opts: {
           PLANET_ROTATION_SCALE *
           Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1)
       });
-      planetRawPositions.set(name, planet.root.position.clone());
+      let rawPos = planet.root.position.clone();
+      if (renderFrameBlend > 1e-4) {
+        const localOrbit = rawPos.clone().sub(sunRenderRaw);
+        const { frameRotation, galacticForward } = getGalacticFrameTransforms(
+          visualEpochMs,
+          GALACTIC_FRAME_DEFAULTS
+        );
+        const rotatedLocal = localOrbit.clone().applyQuaternion(frameRotation);
+        const orbitRadius = getOrbitRadiusForPlanet(name, opts.cineParams.distanceScaleFactor);
+        const helixOffset = computeHelixOffset({
+          localOrbit: rotatedLocal,
+          orbitRadius,
+          epochMs: visualEpochMs,
+          config: GALACTIC_FRAME_DEFAULTS,
+          forward: galacticForward
+        });
+        const galacticLocal = rotatedLocal.add(helixOffset);
+        // Blend keeps classic<->galactic transitions smooth.
+        const blendedLocal = localOrbit.clone().lerp(galacticLocal, renderFrameBlend);
+        rawPos = sunRenderRaw.clone().add(blendedLocal);
+        planet.root.position.copy(rawPos);
+      }
+      planetRawPositions.set(name, rawPos);
     });
 
     // Pass 2: Moon around Earth anchor.
@@ -167,6 +196,7 @@ export function registerSimulationTick(opts: {
       const moonOrbitDistanceMultiplier = desiredMoonOrbitRadius / Math.max(moonBaseRenderA, 1e-6);
       moonBody.updateAtTime(visualEpochMs, earthRaw, {
         ...planetParams,
+        deferTrailUpdate: true,
         // Moon rotation is tidal-lock driven (setTidalLockTarget), not period-driven spin.
         rotationMult: 0,
         orbitProfileBoost: opts.getPlanetOrbitBoost('Moon', opts.timeParams.orbitSpeedBoost),
@@ -187,6 +217,7 @@ export function registerSimulationTick(opts: {
       const rawPos = planetRawPositions.get(name);
       if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
       planet.setTrailRenderOffset(originOffset);
+      if (rawPos) planet.pushTrailPoint(rawPos);
     });
     const sunSceneWorldPos = opts.sun.mesh.getWorldPosition(new THREE.Vector3());
     // Default: no eclipse shadow attenuation.
