@@ -43,6 +43,8 @@ function computeUmbraAttenuation(params: {
 const THETA_MAX_FROM_BACK_DEG = 45;
 const THETA_MAX_FROM_BACK_RAD = THREE.MathUtils.degToRad(THETA_MAX_FROM_BACK_DEG);
 const DOT_MAX_FROM_BACK = -Math.cos(THETA_MAX_FROM_BACK_RAD);
+// Planet spin shown at ~1/10 of physical "spins per orbit" ratio.
+// Earth target ~= 36.5 spins per orbit (instead of ~365).
 const PLANET_ROTATION_SCALE = 0.1;
 const MOON_SEMIMAJOR_METERS = 384_400_000;
 const MOON_TO_VENUS_EARTH_DISTANCE_RATIO = 108;
@@ -115,14 +117,13 @@ export function registerSimulationTick(opts: {
       last = now;
     }
 
-    const commonOrbitBoost = opts.timeParams.orbitVisibilityBoost * opts.timeParams.orbitSpeedBoost;
     const planetParams = {
       logScale: opts.cineParams.distanceScaleFactor,
       sizeMult: opts.cineParams.baseSizeMultiplier,
       sizePower: opts.cineParams.sizeCompressionPower,
       orbitSpeedX: 1,
-      // Unified boost chain: rotation follows orbit speed changes.
-      rotationMult: opts.baseVisualRotation * commonOrbitBoost * PLANET_ROTATION_SCALE,
+      // rotationMult is per-body and tied to the same orbit boost chain below.
+      rotationMult: 1,
       orbitVisibilityBoost: opts.timeParams.orbitVisibilityBoost,
       trailCurvature: opts.trailParams.trailCurvature,
       trailSunWeight: opts.trailParams.trailSunWeight,
@@ -134,10 +135,18 @@ export function registerSimulationTick(opts: {
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
     opts.planets.forEach((planet, name) => {
       if (name === 'Moon') return;
+      const orbitProfileBoost = opts.getPlanetOrbitBoost(name, opts.timeParams.orbitSpeedBoost);
       planet.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
-        orbitProfileBoost: opts.getPlanetOrbitBoost(name, opts.timeParams.orbitSpeedBoost),
-        orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier(name, opts.cineParams.distanceScaleFactor)
+        orbitProfileBoost,
+        orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier(name, opts.cineParams.distanceScaleFactor),
+        // Keep spin/orbit relation stable for each body:
+        // spinsPerOrbit ~= (orbitalPeriod / rotationPeriod) * PLANET_ROTATION_SCALE
+        rotationMult:
+          opts.timeParams.orbitVisibilityBoost *
+          orbitProfileBoost *
+          PLANET_ROTATION_SCALE *
+          Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1)
       });
       planetRawPositions.set(name, planet.root.position.clone());
     });

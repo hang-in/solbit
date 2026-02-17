@@ -50,7 +50,7 @@ export class Sun {
   private perspectiveContrast = 1.3;
   private currentVisualScale = 1;
   private axialTiltDeg = ORBITAL_DATA?.Sun?.axialTilt ?? 7.25;
-  private rotationPeriodH = Math.abs(ORBITAL_DATA?.Sun?.rotationPeriod ?? 609.12);
+  private rotationPeriodH = Math.min(Math.abs(ORBITAL_DATA?.Sun?.rotationPeriod ?? 609.12), 240);
   private trailEnabled = false;
   private trailGeom: any;
   private trailLine: any;

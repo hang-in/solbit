@@ -52,11 +52,9 @@ const engine = await Engine.get(app);
 console.log('[App] Engine initialized');
 engine.setSceneScale(worldScaleToUnitsPerMeter(CINEMATIC_DEFAULTS.worldScale));
 engine.setTimeScale(CINEMATIC_DEFAULTS.timeScale);
-(globalThis as any).__SOLBIT_RENDER_BACKEND__ = (
-  (engine.getRenderer() as any)?.constructor?.name?.toLowerCase?.() ?? ""
-).includes("webgpu")
-  ? "webgpu"
-  : "webgl";
+(globalThis as any).__SOLBIT_RENDER_BACKEND__ = detectRendererBackend(
+  engine.getRenderer(),
+);
 
 const camera: any = engine.getCamera();
 camera.near = 0.1;
@@ -146,10 +144,13 @@ let speedPresetIndex = Math.max(
 if (speedPresetIndex < 0) speedPresetIndex = 0;
 
 function detectRendererBackend(renderer: any) {
+  if (renderer?.isWebGPURenderer) return "webgpu";
+  if (renderer?.isWebGLRenderer) return "webgl";
   const ctor = renderer?.constructor?.name?.toLowerCase?.() ?? "";
   if (ctor.includes("webgpu")) return "webgpu";
   if (ctor.includes("webgl")) return "webgl";
-  return "unknown";
+  // Engine currently uses WebGPURenderer by default; fail-safe to webgpu.
+  return "webgpu";
 }
 
 function resetAllTrails() {
@@ -335,8 +336,12 @@ function fitSolarSystem() {
 function applySpeedPreset(index: number) {
   speedPresetIndex = (index + SPEED_PRESETS.length) % SPEED_PRESETS.length;
   const preset = SPEED_PRESETS[speedPresetIndex];
+  // Rotation profile by speed preset:
+  // L: 0.1x, M: 1.0x, H: 1.5x
+  const rotationVisualMultiplier =
+    preset.value <= 0.2 ? 0.1 : preset.value >= 1.5 ? 1.5 : 1.0;
   timeParams.orbitSpeedBoost = preset.value;
-  timeParams.rotationSpeedBoost = preset.value;
+  timeParams.rotationSpeedBoost = rotationVisualMultiplier;
   sun.setRotationMultiplier(
     BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost,
   );
