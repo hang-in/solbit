@@ -61,8 +61,11 @@ export class Engine {
   }
 
   private async init() {
+    console.log('[Engine] init starting...');
     if ((this.renderer as any).init) {
+      console.log('[Engine] calling renderer.init()...');
       await (this.renderer as any).init();
+      console.log('[Engine] renderer.init() completed');
     }
     this.resize();
     this.container.appendChild(this.renderer.domElement);

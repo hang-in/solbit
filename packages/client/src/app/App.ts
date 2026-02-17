@@ -47,7 +47,9 @@ function debugFocusLog(payload: Record<string, any>) {
 }
 
 const app = document.getElementById("app")!;
+console.log('[App] Element found, requesting Engine...');
 const engine = await Engine.get(app);
+console.log('[App] Engine initialized');
 engine.setSceneScale(worldScaleToUnitsPerMeter(CINEMATIC_DEFAULTS.worldScale));
 engine.setTimeScale(CINEMATIC_DEFAULTS.timeScale);
 (globalThis as any).__SOLBIT_RENDER_BACKEND__ = (
