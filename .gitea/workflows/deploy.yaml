@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-vm
+    runs-on: ubuntu-latest
     outputs:
       server_image: ${{ steps.vars.outputs.server_image }}
       client_image: ${{ steps.vars.outputs.client_image }}
@@ -64,8 +64,30 @@ jobs:
 
   deploy:
     needs: build-and-push
-    runs-on: ubuntu-vm
+    runs-on: ubuntu-latest
     steps:
+      - name: 🔍 환경 진단 (Environment Diagnosis)
+        run: |
+          echo "=== 1. 기계 이름 (Hostname) ==="
+          hostname
+
+          echo "=== 2. 현재 로그인 사용자 (Whoami) ==="
+          whoami
+
+          echo "=== 3. 컨테이너 여부 판별 (Docker Check) ==="
+          # /.dockerenv 파일이 있으면 컨테이너 내부, 없으면 호스트 본체입니다.
+          if [ -f /.dockerenv ]; then
+            echo "🚨 경고: 현재 [도커 컨테이너] 내부에서 실행 중입니다!"
+          else
+            echo "✅ 확인: 현재 [호스트 서버 본체]에서 실행 중입니다!"
+          fi
+
+          echo "=== 4. 네트워크 인터페이스 (IP Addr) ==="
+          ip addr | grep inet
+
+          echo "=== 5. 프로젝트 디렉토리 상태 ==="
+          ls -ld /home/d9ng/projects/solbit 2>/dev/null || echo "❌ /home/d9ng/projects/solbit 폴더가 존재하지 않음"
+
       - name: Deploy to Host (Direct)
         env:
           SERVER_IMAGE: ${{ needs.build-and-push.outputs.server_image }}
