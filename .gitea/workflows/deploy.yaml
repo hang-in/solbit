@@ -64,7 +64,7 @@ jobs:
 
   deploy:
     needs: build-and-push
-    runs-on: ubuntu-latest:host
+    runs-on: ubuntu-latest
     steps:
       - name: 🔍 환경 진단 (Environment Diagnosis)
         run: |
