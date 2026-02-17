@@ -154,9 +154,6 @@ jobs:
           echo "🛑 Stopping existing services to clear ports..."
           docker compose down --remove-orphans
 
-          echo "🔫 Killing any zombie processes on port 3001..."
-          sudo fuser -k 3001/tcp || true
-
           echo "🚀 Starting services..."
           docker compose up -d
 
