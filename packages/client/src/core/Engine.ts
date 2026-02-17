@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PostProcessing, WebGPURenderer } from 'three/webgpu';
 import { pass } from 'three/tsl';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { bloom } from '../render/BloomNode.js';
 import { computeFocusCameraPosition, computeFocusDistance } from './cameraMath.js';
 import { ExposureController, type ExposureControllerParams } from '../render/ExposureController.js';
@@ -71,10 +72,8 @@ export class Engine {
       this.resize();
       this.container.appendChild(this.renderer.domElement);
 
-      console.log('[Engine] importing OrbitControls...');
-      const mod: any = await import('three/addons/controls/OrbitControls.js');
       console.log('[Engine] OrbitControls imported, creating instance...');
-      this.controls = new mod.OrbitControls(this.camera, this.renderer.domElement);
+      this.controls = new OrbitControls(this.camera, this.renderer.domElement);
       this.controls.enableDamping = true;
       this.controls.enablePan = true;
       this.controls.screenSpacePanning = true;

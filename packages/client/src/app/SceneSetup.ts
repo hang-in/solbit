@@ -63,8 +63,33 @@ export async function loadPlanets(opts: {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
-      // ... (rest of the logic)
-      
+      const colors: Record<string, number> = {
+        Moon: 0xb6b6b6,
+        Mercury: 0xaaaaaa, Venus: 0xccaa66, Earth: 0x3366ff, Mars: 0xff5533,
+        Jupiter: 0xd2b48c, Saturn: 0xf5deb3, Uranus: 0x66ccff, Neptune: 0x3333ff
+      };
+      Object.keys(data).forEach((name) => {
+        if (name === 'Sun') return;
+        const el = data[name];
+        const r = getSyntheticRadiusMeters(name, physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const c = colors[name] ?? 0xffffff;
+        const p = new Planet(name, el, r, c, opts.sceneScale);
+        p.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set(name, p);
+        planetMeta.set(name, { colorHex: `#${c.toString(16).padStart(6, '0')}`, radiusKm: Math.round(r / 1000) });
+        opts.addToScene(p.root);
+        if (opts.enableTrail) p.enableTrail(opts.scene, opts.getAdaptiveTrailLength(name));
+      });
+      const earth = planets.get('Earth');
+      if (earth) {
+        const moonRadius = getSyntheticRadiusMeters('Moon', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const moon = new Planet('Moon', MOON_ELEMENTS, moonRadius, colors.Moon, opts.sceneScale);
+        moon.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Moon', moon);
+        planetMeta.set('Moon', { colorHex: '#b6b6b6', radiusKm: Math.round(moonRadius / 1000) });
+        opts.addToScene(moon.root);
+      }
+
       console.log(`[SceneSetup] Successfully loaded ${Object.keys(data).length} planets from ${url}`);
       return { planets, planetMeta };
     } catch (err) {
