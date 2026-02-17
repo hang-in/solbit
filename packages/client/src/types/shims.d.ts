@@ -54,6 +54,8 @@ declare module 'three/src/renderers/WebGLRenderer.js' {
   export default _default;
 }
 
+declare const __SOLBIT_ROOT_VERSION__: string;
+
 declare module 'three' {
   const three: any;
   export = three;

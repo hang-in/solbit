@@ -41,6 +41,17 @@ export function setupSunShaderGui(opts: {
   if (opts.initialBloomParams) Object.assign(bloomParams, opts.initialBloomParams);
 
   const SUN_SHADER_STORAGE_KEY = 'solbit.sun-shader.v1';
+  const SUN_SHADER_RELEASE_KEY = 'solbit.sun-shader.release';
+  const CURRENT_RELEASE = typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0';
+  const ensureReleaseSync = () => {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const storedRelease = localStorage.getItem(SUN_SHADER_RELEASE_KEY);
+      if (storedRelease === CURRENT_RELEASE) return;
+      localStorage.removeItem(SUN_SHADER_STORAGE_KEY);
+      localStorage.setItem(SUN_SHADER_RELEASE_KEY, CURRENT_RELEASE);
+    } catch {}
+  };
   const load = () => {
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SUN_SHADER_STORAGE_KEY) : null;
@@ -62,6 +73,7 @@ export function setupSunShaderGui(opts: {
     if (syncPlanets) opts.planets.forEach((p) => p.setBloomIsolation(Boolean(bloomParams.selectiveSunBloom)));
   };
 
+  ensureReleaseSync();
   load();
   apply();
   save();
