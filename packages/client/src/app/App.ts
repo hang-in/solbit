@@ -306,6 +306,7 @@ const firstPersonLandingState = {
   restoreTarget: new THREE.Vector3(),
   restoreControlsEnabled: true,
   restoreFov: 60,
+  restoreNear: 0.1,
   restoreFar: 200000,
   restoreSpeedPresetIndex: -1,
   restoreOrbitSpeedBoost: 0,
@@ -410,8 +411,11 @@ function focusCameraOnBody(bodyName: string, durationMs = 700) {
 
 function exitFirstPersonLanding() {
   if (!firstPersonLandingState.active) return;
+  const prevBody = planets.get(firstPersonLandingState.bodyName);
+  prevBody?.setLandingSurfaceDetail?.(false);
   const controls = (engine as any).getControls?.();
   camera.fov = firstPersonLandingState.restoreFov;
+  camera.near = firstPersonLandingState.restoreNear;
   camera.far = firstPersonLandingState.restoreFar;
   camera.updateProjectionMatrix();
   camera.up.set(0, 1, 0);
@@ -458,6 +462,10 @@ function enterFirstPersonLanding(hit: any) {
   const bodyName = String(hit.name);
   const body = planets.get(bodyName);
   if (!body || !hit.point) return;
+  if (firstPersonLandingState.active && firstPersonLandingState.bodyName && firstPersonLandingState.bodyName !== bodyName) {
+    const prevBody = planets.get(firstPersonLandingState.bodyName);
+    prevBody?.setLandingSurfaceDetail?.(false);
+  }
   engine.setFollowTarget(null);
   firstPersonLandingState.restoreSpeedPresetIndex =
     runtimeActions?.getSpeedPresetIndex?.() ?? -1;
@@ -470,8 +478,11 @@ function enterFirstPersonLanding(hit: any) {
   const controls = (engine as any).getControls?.();
   firstPersonLandingState.restoreCameraPos.copy(camera.position);
   firstPersonLandingState.restoreFov = camera.fov ?? 60;
+  firstPersonLandingState.restoreNear = camera.near ?? 0.1;
   firstPersonLandingState.restoreFar = camera.far ?? 200000;
   camera.fov = 72;
+  // First-person near clip must be very small, otherwise ground gets clipped and appears "pierced".
+  camera.near = 0.005;
   camera.far = Math.max(firstPersonLandingState.restoreFar, 600000);
   camera.updateProjectionMatrix();
   if (controls) {
@@ -526,6 +537,7 @@ function enterFirstPersonLanding(hit: any) {
     controls.enabled = false;
     controls.target.copy(hit.point);
   }
+  body.setLandingSurfaceDetail?.(true);
   firstPersonLandingState.hasLastLook = false;
   firstPersonLandingState.lookDrag = false;
   firstPersonLandingState.lookSmoothX = 0;
@@ -788,7 +800,7 @@ engine.onTick((dt) => {
       .normalize();
     firstPersonLandingState.pitchRad = THREE.MathUtils.clamp(
       firstPersonLandingState.pitchRad - mouseDy * mouseSensitivity,
-      -1.35,
+      -0.65,
       1.2,
     );
   }
@@ -819,7 +831,7 @@ engine.onTick((dt) => {
         .normalize();
       firstPersonLandingState.pitchRad = THREE.MathUtils.clamp(
         firstPersonLandingState.pitchRad + keyPitch * keyLookSpeed * dtSec,
-        -1.35,
+        -0.65,
         1.2,
       );
     }

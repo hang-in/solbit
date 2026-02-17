@@ -1,24 +1,53 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { dot, max, normalWorld, positionWorld, texture, uniform, uv, vec3 } from 'three/tsl';
+import { abs, dot, max, normalWorld, positionWorld, sin, texture, uniform, uv, vec3 } from 'three/tsl';
 import type { PlanetShaderOpts } from './types.js';
 
 export function createPlanetMaterial(opts: PlanetShaderOpts) {
   const uSunWorldPos = uniform(new THREE.Vector3(0, 0, 0));
+  const uCameraWorldPos = uniform(new THREE.Vector3(0, 0, 1));
   const uDebugNdotl = uniform(0.0);
   const uBaseColorScale = uniform(1.0);
   const uNightAmbient = uniform(0.05);
   const uShadowAtten = uniform(1.0);
+  const uDetailStrength = uniform(0.0);
+  const uDetailFreq = uniform(8.0);
+  const uGrazingStrength = uniform(0.0);
+  const uGrazingPower = uniform(2.0);
+  const uTriDetailStrength = uniform(0.0);
+  const uTriDetailFreq = uniform(2.0);
   const uBaseColor = uniform(new THREE.Color(opts.albedoTint ?? 0xffffff));
 
   const albedoTexNode = opts.albedoMap ? texture(opts.albedoMap, uv()).rgb : vec3(1.0, 1.0, 1.0);
   const albedoNode = albedoTexNode.mul(uBaseColor).mul(uBaseColorScale);
 
   const L = uSunWorldPos.sub(positionWorld).normalize();
-  const ndotl = max(dot(normalWorld.normalize(), L), 0.0);
+  const baseNormal = normalWorld.normalize();
+  const p = baseNormal.mul(uDetailFreq);
+  const n1 = sin(p.x.mul(1.17).add(p.y.mul(0.63)).add(p.z.mul(0.47)));
+  const n2 = sin(p.y.mul(1.29).sub(p.z.mul(0.57)).add(p.x.mul(0.41)));
+  const n3 = sin(p.z.mul(1.37).add(p.x.mul(0.79)).sub(p.y.mul(0.33)));
+  const detailNormal = baseNormal.add(vec3(n1, n2, n3).mul(0.07).mul(uDetailStrength)).normalize();
+
+  const triPos = positionWorld.mul(uTriDetailFreq);
+  const w = vec3(abs(baseNormal.x), abs(baseNormal.y), abs(baseNormal.z));
+  const wSum = w.x.add(w.y).add(w.z).add(1e-5);
+  const wx = w.x.div(wSum);
+  const wy = w.y.div(wSum);
+  const wz = w.z.div(wSum);
+  const triX = sin(triPos.y.mul(1.37).add(triPos.z.mul(1.11))).mul(0.5).add(0.5);
+  const triY = sin(triPos.x.mul(1.31).add(triPos.z.mul(1.07))).mul(0.5).add(0.5);
+  const triZ = sin(triPos.x.mul(1.23).add(triPos.y.mul(1.43))).mul(0.5).add(0.5);
+  const triBlend = triX.mul(wx).add(triY.mul(wy)).add(triZ.mul(wz));
+  const triFactor = triBlend.sub(0.5).mul(uTriDetailStrength).add(1.0);
+
+  const ndotl = max(dot(detailNormal, L), 0.0);
+  const V = uCameraWorldPos.sub(positionWorld).normalize();
+  const ndotv = max(dot(detailNormal, V), 0.0);
+  const grazing = ndotv.mul(-1.0).add(1.0).pow(uGrazingPower).mul(uGrazingStrength).add(1.0);
 
   // Day/night model with a small night-side floor so planets don't collapse to pure black.
-  const litColor = albedoNode.mul(ndotl.add(uNightAmbient)).mul(uShadowAtten);
+  const litColor = albedoNode.mul(triFactor).mul(ndotl.add(uNightAmbient)).mul(uShadowAtten).mul(grazing);
   const debugColor = vec3(ndotl);
   const outputColor = litColor.mul(uDebugNdotl.mul(-1.0).add(1.0)).add(debugColor.mul(uDebugNdotl));
 
@@ -29,9 +58,25 @@ export function createPlanetMaterial(opts: PlanetShaderOpts) {
     ...(mat as any).userData,
     sunDirection: opts.sunDirection.clone(),
     sunColor: opts.sunColor.clone(),
-    uniforms: { uSunWorldPos, uDebugNdotl, uBaseColorScale, uNightAmbient, uShadowAtten },
+    uniforms: {
+      uSunWorldPos,
+      uCameraWorldPos,
+      uDebugNdotl,
+      uBaseColorScale,
+      uNightAmbient,
+      uShadowAtten,
+      uDetailStrength,
+      uDetailFreq,
+      uGrazingStrength,
+      uGrazingPower,
+      uTriDetailStrength,
+      uTriDetailFreq
+    },
     setSunWorldPos: (pos: any) => {
       uSunWorldPos.value.copy(pos);
+    },
+    setCameraWorldPos: (pos: any) => {
+      uCameraWorldPos.value.copy(pos);
     },
     setDebugNdotl: (enabled: boolean) => {
       uDebugNdotl.value = enabled ? 1.0 : 0.0;
@@ -44,6 +89,24 @@ export function createPlanetMaterial(opts: PlanetShaderOpts) {
     },
     setShadowAttenuation: (atten: number) => {
       uShadowAtten.value = THREE.MathUtils.clamp(atten, 0.0, 1.0);
+    },
+    setDetailStrength: (v: number) => {
+      uDetailStrength.value = THREE.MathUtils.clamp(v, 0.0, 2.0);
+    },
+    setDetailFreq: (v: number) => {
+      uDetailFreq.value = THREE.MathUtils.clamp(v, 2.0, 80.0);
+    },
+    setGrazingStrength: (v: number) => {
+      uGrazingStrength.value = THREE.MathUtils.clamp(v, 0.0, 1.5);
+    },
+    setGrazingPower: (v: number) => {
+      uGrazingPower.value = THREE.MathUtils.clamp(v, 0.5, 6.0);
+    },
+    setTriDetailStrength: (v: number) => {
+      uTriDetailStrength.value = THREE.MathUtils.clamp(v, 0.0, 1.5);
+    },
+    setTriDetailFreq: (v: number) => {
+      uTriDetailFreq.value = THREE.MathUtils.clamp(v, 0.5, 10.0);
     }
   };
 

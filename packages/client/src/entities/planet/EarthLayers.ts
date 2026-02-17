@@ -32,12 +32,27 @@ export class EarthLayers {
   private uAtmSunWorldPos: any;
   private uAtmCameraWorldPos: any;
   private uAtmStrength: any;
+  private uAtmRimPower: any;
+  private uAtmSunPower: any;
+  private uAtmBackscatter: any;
+  private uAtmThickness: any;
   private cloudScale = 1;
+  private shellSegments = 32;
+  private enableClouds = false;
 
-  constructor(baseRadius: number, resolveTexture: TextureResolver) {
+  constructor(
+    baseRadius: number,
+    resolveTexture: TextureResolver,
+    options?: {
+      atmosphereColor?: number;
+      enableClouds?: boolean;
+      baseAtmosphereStrength?: number;
+    }
+  ) {
     this.root = new THREE.Object3D();
     this.cloudSpinPivot = new THREE.Object3D();
     this.root.add(this.cloudSpinPivot);
+    this.enableClouds = Boolean(options?.enableClouds ?? false);
 
     this.uCloudSunWorldPos = uniform(new THREE.Vector3(0, 0, 0));
     this.uCloudCameraWorldPos = uniform(new THREE.Vector3(0, 0, 1));
@@ -46,14 +61,22 @@ export class EarthLayers {
     this.uAtmCameraWorldPos = uniform(new THREE.Vector3(0, 0, 1));
 
     this.cloudsMesh = this.createCloudShell(baseRadius, resolveTexture);
-    this.atmosphereMesh = this.createAtmosphereShell(baseRadius);
-    this.cloudsMesh.visible = false;
+    this.atmosphereMesh = this.createAtmosphereShell(
+      baseRadius,
+      options?.atmosphereColor ?? 0x5f9fff,
+      options?.baseAtmosphereStrength ?? 0.035
+    );
+    this.cloudsMesh.visible = this.enableClouds;
     this.cloudSpinPivot.add(this.cloudsMesh);
     this.root.add(this.atmosphereMesh);
   }
 
   private createCloudShell(baseRadius: number, _resolveTexture: TextureResolver) {
-    const cloudGeo = new THREE.SphereGeometry(baseRadius * 1.03, 32, 32);
+    const cloudGeo = new THREE.SphereGeometry(
+      baseRadius * 1.03,
+      this.shellSegments,
+      this.shellSegments,
+    );
     this.uCloudOpacity = uniform(0.0);
     this.uCloudCoverage = uniform(0.7);
     this.uCloudSoftness = uniform(0.05);
@@ -110,26 +133,40 @@ export class EarthLayers {
     return mesh;
   }
 
-  private createAtmosphereShell(baseRadius: number) {
-    const atmGeo = new THREE.SphereGeometry(baseRadius * 1.1, 32, 32);
-    const uAtmColor = uniform(new THREE.Color(0x5f9fff));
-    const uRimPower = uniform(2.0);
-    const uSunPower = uniform(0.9);
-    this.uAtmStrength = uniform(0.02);
+  private createAtmosphereShell(baseRadius: number, atmosphereColor: number, baseStrength: number) {
+    const atmGeo = new THREE.SphereGeometry(
+      baseRadius * 1.1,
+      this.shellSegments,
+      this.shellSegments,
+    );
+    const uAtmColor = uniform(new THREE.Color(atmosphereColor));
+    this.uAtmRimPower = uniform(2.4);
+    this.uAtmSunPower = uniform(0.95);
+    this.uAtmBackscatter = uniform(0.22);
+    this.uAtmThickness = uniform(0.38);
+    this.uAtmStrength = uniform(THREE.MathUtils.clamp(baseStrength, 0.0, 0.8));
 
     const N = normalWorld.normalize();
     const V = this.uAtmCameraWorldPos.sub(positionWorld).normalize();
     const L = this.uAtmSunWorldPos.sub(positionWorld).normalize();
     const ndotv = max(dot(N, V), 0.0);
     const rimBase = ndotv.mul(-1.0).add(1.0);
-    const rim = rimBase.pow(uRimPower);
+    const rim = rimBase.pow(this.uAtmRimPower);
     const softHaze = smoothstep(0.0, 0.7, rimBase).mul(0.35);
     const sun = max(dot(N, L), 0.0);
-    const sunTerm = sun.pow(uSunPower);
-    const atm = uAtmColor.mul(rim.mul(sunTerm).add(softHaze).mul(this.uAtmStrength));
+    const sunTerm = sun.pow(this.uAtmSunPower);
+    const vdotl = max(dot(V, L), 0.0);
+    const backscatter = vdotl.pow(2.4).mul(this.uAtmBackscatter);
+    const thickness = smoothstep(0.02, 0.95, rimBase).mul(this.uAtmThickness).add(1.0);
+    const atm = uAtmColor
+      .mul(rim.mul(sunTerm).add(softHaze).add(backscatter))
+      .mul(this.uAtmStrength)
+      .mul(thickness);
+    const atmOpacity = rim.mul(0.92).add(softHaze.mul(0.62)).add(backscatter.mul(0.45));
 
     const atmMat = new MeshBasicNodeMaterial();
     (atmMat as any).colorNode = atm;
+    (atmMat as any).opacityNode = atmOpacity.mul(this.uAtmStrength.mul(4.6));
     atmMat.transparent = true;
     atmMat.depthWrite = false;
     atmMat.blending = THREE.AdditiveBlending;
@@ -153,8 +190,36 @@ export class EarthLayers {
   updateRadius(baseRadius: number) {
     this.cloudsMesh.geometry.dispose();
     this.atmosphereMesh.geometry.dispose();
-    this.cloudsMesh.geometry = new THREE.SphereGeometry(baseRadius * 1.03, 32, 32);
-    this.atmosphereMesh.geometry = new THREE.SphereGeometry(baseRadius * 1.1, 32, 32);
+    this.cloudsMesh.geometry = new THREE.SphereGeometry(
+      baseRadius * 1.03,
+      this.shellSegments,
+      this.shellSegments,
+    );
+    this.atmosphereMesh.geometry = new THREE.SphereGeometry(
+      baseRadius * 1.1,
+      this.shellSegments,
+      this.shellSegments,
+    );
+  }
+
+  setLandingDetail(enabled: boolean) {
+    const nextSegments = enabled ? 64 : 32;
+    if (this.shellSegments === nextSegments) return;
+    this.shellSegments = nextSegments;
+    const cloudRadius = this.cloudsMesh.geometry.parameters.radius;
+    const atmRadius = this.atmosphereMesh.geometry.parameters.radius;
+    this.cloudsMesh.geometry.dispose();
+    this.atmosphereMesh.geometry.dispose();
+    this.cloudsMesh.geometry = new THREE.SphereGeometry(
+      cloudRadius,
+      this.shellSegments,
+      this.shellSegments,
+    );
+    this.atmosphereMesh.geometry = new THREE.SphereGeometry(
+      atmRadius,
+      this.shellSegments,
+      this.shellSegments,
+    );
   }
 
   updateSpin(surfaceSpinAngle: number) {
@@ -189,5 +254,23 @@ export class EarthLayers {
 
   setAtmosphereStrength(v: number) {
     this.uAtmStrength.value = THREE.MathUtils.clamp(v, 0.0, 0.8);
+  }
+
+  setLandingAtmosphereDetail(preset?: {
+    rimPower?: number;
+    sunPower?: number;
+    backscatter?: number;
+    thickness?: number;
+    strength?: number;
+  }) {
+    this.uAtmRimPower.value = THREE.MathUtils.clamp(preset?.rimPower ?? 2.4, 0.5, 5.0);
+    this.uAtmSunPower.value = THREE.MathUtils.clamp(preset?.sunPower ?? 0.95, 0.2, 4.0);
+    this.uAtmBackscatter.value = THREE.MathUtils.clamp(preset?.backscatter ?? 0.22, 0.0, 1.5);
+    this.uAtmThickness.value = THREE.MathUtils.clamp(preset?.thickness ?? 0.38, 0.0, 2.0);
+    this.uAtmStrength.value = THREE.MathUtils.clamp(
+      preset?.strength ?? this.uAtmStrength.value,
+      0.0,
+      0.8,
+    );
   }
 }

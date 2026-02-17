@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
+  abs,
   dot,
   max,
   normalWorld,
@@ -16,6 +17,7 @@ import type { PlanetShaderOpts } from './types.js';
 
 export function createEarthMaterial(opts: PlanetShaderOpts) {
   const uSunWorldPos = uniform(new THREE.Vector3(0, 0, 0));
+  const uCameraWorldPos = uniform(new THREE.Vector3(0, 0, 1));
   const uDebugNdotl = uniform(0.0);
   const uBaseColorScale = uniform(1.0);
   const uNightAmbient = uniform(0.05);
@@ -25,6 +27,12 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const uOceanDeep = uniform(new THREE.Color(0x14127e));
   const uBumpStrength = uniform(1.0);
   const uBumpFreq = uniform(5.0);
+  const uDetailStrength = uniform(0.0);
+  const uDetailFreq = uniform(18.0);
+  const uGrazingStrength = uniform(0.0);
+  const uGrazingPower = uniform(2.1);
+  const uTriDetailStrength = uniform(0.0);
+  const uTriDetailFreq = uniform(2.3);
   const uDebugBump = uniform(0.0);
   const uBaseColor = uniform(new THREE.Color(opts.albedoTint ?? 0xffffff));
   const uvNode = uv();
@@ -50,11 +58,31 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const n2 = sin(p.y.mul(1.11).sub(p.z.mul(0.67)).add(p.x.mul(0.59)));
   const n3 = sin(p.z.mul(1.43).add(p.x.mul(0.83)).sub(p.y.mul(0.37)));
   const perturb = vec3(n1, n2, n3).mul(0.12).mul(uBumpStrength);
-  const bumpedNormal = baseNormal.add(perturb).normalize();
+  const dP = baseNormal.mul(uDetailFreq);
+  const d1 = sin(dP.x.mul(2.31).add(dP.y.mul(1.47)).add(dP.z.mul(0.93)));
+  const d2 = sin(dP.y.mul(2.07).sub(dP.z.mul(1.23)).add(dP.x.mul(1.11)));
+  const d3 = sin(dP.z.mul(2.51).add(dP.x.mul(1.63)).sub(dP.y.mul(0.77)));
+  const detailPerturb = vec3(d1, d2, d3).mul(0.035).mul(uDetailStrength);
+  const bumpedNormal = baseNormal.add(perturb).add(detailPerturb).normalize();
+
+  const triPos = positionWorld.mul(uTriDetailFreq);
+  const w = vec3(abs(baseNormal.x), abs(baseNormal.y), abs(baseNormal.z));
+  const wSum = w.x.add(w.y).add(w.z).add(1e-5);
+  const wx = w.x.div(wSum);
+  const wy = w.y.div(wSum);
+  const wz = w.z.div(wSum);
+  const triX = sin(triPos.y.mul(1.47).add(triPos.z.mul(1.19))).mul(0.5).add(0.5);
+  const triY = sin(triPos.x.mul(1.33).add(triPos.z.mul(1.13))).mul(0.5).add(0.5);
+  const triZ = sin(triPos.x.mul(1.29).add(triPos.y.mul(1.41))).mul(0.5).add(0.5);
+  const triBlend = triX.mul(wx).add(triY.mul(wy)).add(triZ.mul(wz));
+  const triFactor = triBlend.sub(0.5).mul(uTriDetailStrength).add(1.0);
 
   const L = uSunWorldPos.sub(positionWorld).normalize();
+  const V = uCameraWorldPos.sub(positionWorld).normalize();
   const ndotl = max(dot(bumpedNormal, L), 0.0);
-  const litColor = earthAlbedo.mul(ndotl.add(uNightAmbient)).mul(uShadowAtten);
+  const ndotv = max(dot(bumpedNormal, V), 0.0);
+  const grazing = ndotv.mul(-1.0).add(1.0).pow(uGrazingPower).mul(uGrazingStrength).add(1.0);
+  const litColor = earthAlbedo.mul(triFactor).mul(ndotl.add(uNightAmbient)).mul(uShadowAtten).mul(grazing);
   const debugColor = vec3(ndotl);
   const bumpDebugColor = bumpedNormal.mul(0.5).add(vec3(0.5, 0.5, 0.5));
   const ndotlOrLit = litColor.mul(uDebugNdotl.mul(-1.0).add(1.0)).add(debugColor.mul(uDebugNdotl));
@@ -69,6 +97,7 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
     sunColor: opts.sunColor.clone(),
     uniforms: {
       uSunWorldPos,
+      uCameraWorldPos,
       uDebugNdotl,
       uBaseColorScale,
       uNightAmbient,
@@ -78,10 +107,19 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
       uOceanDeep,
       uBumpStrength,
       uBumpFreq,
+      uDetailStrength,
+      uDetailFreq,
+      uGrazingStrength,
+      uGrazingPower,
+      uTriDetailStrength,
+      uTriDetailFreq,
       uDebugBump
     },
     setSunWorldPos: (pos: any) => {
       uSunWorldPos.value.copy(pos);
+    },
+    setCameraWorldPos: (pos: any) => {
+      uCameraWorldPos.value.copy(pos);
     },
     setDebugNdotl: (enabled: boolean) => {
       uDebugNdotl.value = enabled ? 1.0 : 0.0;
@@ -109,6 +147,24 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
     },
     setBumpFreq: (freq: number) => {
       uBumpFreq.value = THREE.MathUtils.clamp(freq, 1.0, 120.0);
+    },
+    setDetailStrength: (v: number) => {
+      uDetailStrength.value = THREE.MathUtils.clamp(v, 0.0, 2.0);
+    },
+    setDetailFreq: (v: number) => {
+      uDetailFreq.value = THREE.MathUtils.clamp(v, 2.0, 120.0);
+    },
+    setGrazingStrength: (v: number) => {
+      uGrazingStrength.value = THREE.MathUtils.clamp(v, 0.0, 1.5);
+    },
+    setGrazingPower: (v: number) => {
+      uGrazingPower.value = THREE.MathUtils.clamp(v, 0.5, 6.0);
+    },
+    setTriDetailStrength: (v: number) => {
+      uTriDetailStrength.value = THREE.MathUtils.clamp(v, 0.0, 1.5);
+    },
+    setTriDetailFreq: (v: number) => {
+      uTriDetailFreq.value = THREE.MathUtils.clamp(v, 0.5, 10.0);
     },
     setDebugBump: (enabled: boolean) => {
       uDebugBump.value = enabled ? 1.0 : 0.0;
