@@ -61,24 +61,37 @@ export class Engine {
   }
 
   private async init() {
-    console.log('[Engine] init starting...');
-    if ((this.renderer as any).init) {
-      console.log('[Engine] calling renderer.init()...');
-      await (this.renderer as any).init();
-      console.log('[Engine] renderer.init() completed');
+    try {
+      console.log('[Engine] init starting...');
+      if ((this.renderer as any).init) {
+        console.log('[Engine] calling renderer.init()...');
+        await (this.renderer as any).init();
+        console.log('[Engine] renderer.init() completed');
+      }
+      this.resize();
+      this.container.appendChild(this.renderer.domElement);
+
+      console.log('[Engine] importing OrbitControls...');
+      const mod: any = await import('three/addons/controls/OrbitControls.js');
+      console.log('[Engine] OrbitControls imported, creating instance...');
+      this.controls = new mod.OrbitControls(this.camera, this.renderer.domElement);
+      this.controls.enableDamping = true;
+      this.controls.enablePan = true;
+      this.controls.screenSpacePanning = true;
+      this.controls.panSpeed = 1.15;
+      this.controls.minDistance = 0.05;
+      if ('zoomToCursor' in this.controls) this.controls.zoomToCursor = true;
+
+      console.log('[Engine] setupPostProcessing...');
+      this.setupPostProcessing();
+      console.log('[Engine] setupPostProcessing completed');
+
+      window.addEventListener('resize', () => this.resize());
+      console.log('[Engine] init fully completed');
+    } catch (e) {
+      console.error('[Engine] CRITICAL INIT ERROR:', e);
+      throw e;
     }
-    this.resize();
-    this.container.appendChild(this.renderer.domElement);
-    const mod: any = await import('three/addons/controls/OrbitControls.js');
-    this.controls = new mod.OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.enablePan = true;
-    this.controls.screenSpacePanning = true;
-    this.controls.panSpeed = 1.15;
-    this.controls.minDistance = 0.05;
-    if ('zoomToCursor' in this.controls) this.controls.zoomToCursor = true;
-    this.setupPostProcessing();
-    window.addEventListener('resize', () => this.resize());
   }
 
   add(object: any) {
