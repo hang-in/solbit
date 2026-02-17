@@ -20,6 +20,16 @@ export function createSceneVisualHandlers(opts: {
     Neptune: 12,
     Pluto: 25
   };
+  const getGalacticTrailScaleOverrideForSpeed = () =>
+    opts.timeParams.orbitSpeedBoost >= 0.35 && opts.timeParams.orbitSpeedBoost < 1
+      ? {
+          ...GALACTIC_TRAIL_SCALE_OVERRIDE,
+          Mercury: 4,
+          Venus: 4,
+          Earth: 4,
+          Mars: 4
+        }
+      : GALACTIC_TRAIL_SCALE_OVERRIDE;
   const getEffectivePlanetTrailLength = () =>
     opts.frameParams?.mode === 'galactic'
       ? opts.cineParams.trailLength *
@@ -61,11 +71,11 @@ export function createSceneVisualHandlers(opts: {
     if (!opts.cineParams.trail) return;
     const effectiveTrailLength = getEffectivePlanetTrailLength();
     opts.planets().forEach((p, name) => {
-      if (name === 'Moon') return;
+      if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
       p.setTrailLength(
         opts.engine.getScene(),
         getAdaptiveTrailLength(name, effectiveTrailLength, opts.timeParams.orbitSpeedBoost, {
-          trailScaleOverride: opts.frameParams?.mode === 'galactic' ? GALACTIC_TRAIL_SCALE_OVERRIDE : undefined
+          trailScaleOverride: opts.frameParams?.mode === 'galactic' ? getGalacticTrailScaleOverrideForSpeed() : undefined
         })
       );
     });

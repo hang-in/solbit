@@ -54,6 +54,15 @@ const DOT_MAX_FROM_BACK = -Math.cos(THETA_MAX_FROM_BACK_RAD);
 const PLANET_ROTATION_SCALE = 0.03;
 const MOON_SEMIMAJOR_METERS = 384_400_000;
 const MOON_TO_VENUS_EARTH_DISTANCE_RATIO = 108;
+const PHOBOS_TO_EARTH_MOON_RATIO = 0.72;
+const DEIMOS_TO_EARTH_MOON_RATIO = 0.88;
+const IO_TO_EARTH_MOON_RATIO = 0.95;
+const EUROPA_TO_EARTH_MOON_RATIO = 1.2;
+const GANYMEDE_TO_EARTH_MOON_RATIO = 1.6;
+const CALLISTO_TO_EARTH_MOON_RATIO = 2.15;
+const MOON_VISUAL_ORBIT_SCALE = 0.224;
+const MARS_SATELLITE_VISUAL_ORBIT_SCALE = 0.04;
+const JUPITER_SATELLITE_VISUAL_ORBIT_SCALE = 0.056;
 
 export function registerSimulationTick(opts: {
   engine: any;
@@ -94,6 +103,26 @@ export function registerSimulationTick(opts: {
   const planetRawPositions = new Map<string, any>();
 
   opts.engine.onTick((dt: number) => {
+    const getSatelliteOrbitProfileBoost = (parentName: string) => {
+      const parentBaseBoost = Math.max(
+        0.001,
+        opts.getPlanetOrbitBoost(parentName, opts.timeParams.orbitSpeedBoost)
+      );
+      if (parentName === 'Earth') {
+        // Target Moon ~= 3 orbits per Earth orbit.
+        return Math.max(0.001, parentBaseBoost * MOON_VISUAL_ORBIT_SCALE);
+      }
+      if (parentName === 'Mars') {
+        // Half of previous Mars-moon visual speed.
+        return Math.max(0.001, parentBaseBoost * MARS_SATELLITE_VISUAL_ORBIT_SCALE);
+      }
+      if (parentName === 'Jupiter') {
+        // 30% slower than previous Jupiter-moon visual speed.
+        return Math.max(0.001, parentBaseBoost * JUPITER_SATELLITE_VISUAL_ORBIT_SCALE);
+      }
+      return parentBaseBoost;
+    };
+
     const trailParams = opts.getTrailParams();
     const galacticDriftTimeScale = opts.frameParams.mode === 'galactic' ? 0.1 : 1.0;
     const galacticCurveTimeScale = opts.frameParams.mode === 'galactic' ? 0.55 : 1.0;
@@ -177,7 +206,7 @@ export function registerSimulationTick(opts: {
 
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
     opts.planets.forEach((planet, name) => {
-      if (name === 'Moon') return;
+      if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
       const orbitProfileBoost = opts.getPlanetOrbitBoost(name, opts.timeParams.orbitSpeedBoost);
       planet.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
@@ -236,12 +265,151 @@ export function registerSimulationTick(opts: {
         deferTrailUpdate: true,
         // Moon rotation is tidal-lock driven (setTidalLockTarget), not period-driven spin.
         rotationMult: 0,
-        orbitProfileBoost: opts.getPlanetOrbitBoost('Moon', opts.timeParams.orbitSpeedBoost),
+        orbitProfileBoost: getSatelliteOrbitProfileBoost('Earth'),
         orbitDistanceMultiplier: moonOrbitDistanceMultiplier
       });
       // Tidal lock: keep the same lunar hemisphere facing Earth.
       moonBody.setTidalLockTarget?.(earthRaw);
       planetRawPositions.set('Moon', moonBody.root.position.clone());
+    }
+
+    // Pass 3: Phobos/Deimos around Mars anchor.
+    const marsBody = opts.planets.get('Mars');
+    const phobosBody = opts.planets.get('Phobos');
+    const deimosBody = opts.planets.get('Deimos');
+    const marsRaw = planetRawPositions.get('Mars');
+    if (marsBody && marsRaw) {
+      const earthBodyForRef = opts.planets.get('Earth');
+      const venusRaw = planetRawPositions.get('Venus');
+      const earthRawForRef = planetRawPositions.get('Earth');
+      const earthRenderRadius = earthBodyForRef
+        ? earthBodyForRef.getRenderRadius() * Math.max(0.1, earthBodyForRef.mesh?.scale?.x ?? 1)
+        : 1;
+      const venusEarthDistance = venusRaw && earthRawForRef ? earthRawForRef.distanceTo(venusRaw) : 120;
+      const ratioDrivenEarthMoonRender = venusEarthDistance / MOON_TO_VENUS_EARTH_DISTANCE_RATIO;
+      const earthMoonRenderDistance = Math.max(ratioDrivenEarthMoonRender, earthRenderRadius * 1.8);
+
+      const marsRenderRadius =
+        marsBody.getRenderRadius() * Math.max(0.1, marsBody.mesh?.scale?.x ?? 1);
+
+      if (phobosBody) {
+        const phobosOrbitBoost = getSatelliteOrbitProfileBoost('Mars');
+        const phobosDesiredRadius = Math.max(marsRenderRadius * 1.45, earthMoonRenderDistance * PHOBOS_TO_EARTH_MOON_RATIO);
+        const phobosBaseRenderA = scaleOrbitRadiusPower(9_376_000, opts.cineParams.distanceScaleFactor);
+        const phobosOrbitDistanceMultiplier = phobosDesiredRadius / Math.max(phobosBaseRenderA, 1e-6);
+        phobosBody.updateAtTime(visualEpochMs, marsRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: 0,
+          // Mars satellites use separate low-speed chains to avoid over-fast short periods.
+          orbitProfileBoost: phobosOrbitBoost,
+          orbitDistanceMultiplier: phobosOrbitDistanceMultiplier
+        });
+        phobosBody.setTidalLockTarget?.(marsRaw);
+        planetRawPositions.set('Phobos', phobosBody.root.position.clone());
+      }
+
+      if (deimosBody) {
+        const deimosOrbitBoost = getSatelliteOrbitProfileBoost('Mars');
+        const deimosDesiredRadius = Math.max(marsRenderRadius * 1.75, earthMoonRenderDistance * DEIMOS_TO_EARTH_MOON_RATIO);
+        const deimosBaseRenderA = scaleOrbitRadiusPower(23_463_000, opts.cineParams.distanceScaleFactor);
+        const deimosOrbitDistanceMultiplier = deimosDesiredRadius / Math.max(deimosBaseRenderA, 1e-6);
+        deimosBody.updateAtTime(visualEpochMs, marsRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: 0,
+          orbitProfileBoost: deimosOrbitBoost,
+          orbitDistanceMultiplier: deimosOrbitDistanceMultiplier
+        });
+        deimosBody.setTidalLockTarget?.(marsRaw);
+        planetRawPositions.set('Deimos', deimosBody.root.position.clone());
+      }
+    }
+
+    // Pass 4: Galilean moons around Jupiter anchor.
+    const jupiterBody = opts.planets.get('Jupiter');
+    const ioBody = opts.planets.get('Io');
+    const europaBody = opts.planets.get('Europa');
+    const ganymedeBody = opts.planets.get('Ganymede');
+    const callistoBody = opts.planets.get('Callisto');
+    const jupiterRaw = planetRawPositions.get('Jupiter');
+    if (jupiterBody && jupiterRaw) {
+      const earthBodyForRef = opts.planets.get('Earth');
+      const venusRaw = planetRawPositions.get('Venus');
+      const earthRawForRef = planetRawPositions.get('Earth');
+      const earthRenderRadius = earthBodyForRef
+        ? earthBodyForRef.getRenderRadius() * Math.max(0.1, earthBodyForRef.mesh?.scale?.x ?? 1)
+        : 1;
+      const venusEarthDistance = venusRaw && earthRawForRef ? earthRawForRef.distanceTo(venusRaw) : 120;
+      const ratioDrivenEarthMoonRender = venusEarthDistance / MOON_TO_VENUS_EARTH_DISTANCE_RATIO;
+      const earthMoonRenderDistance = Math.max(ratioDrivenEarthMoonRender, earthRenderRadius * 1.8);
+
+      const jupiterRenderRadius =
+        jupiterBody.getRenderRadius() * Math.max(0.1, jupiterBody.mesh?.scale?.x ?? 1);
+
+      if (ioBody) {
+        const ioOrbitBoost = getSatelliteOrbitProfileBoost('Jupiter');
+        const ioDesiredRadius = Math.max(jupiterRenderRadius * 1.55, earthMoonRenderDistance * IO_TO_EARTH_MOON_RATIO);
+        const ioBaseRenderA = scaleOrbitRadiusPower(421_700_000, opts.cineParams.distanceScaleFactor);
+        const ioOrbitDistanceMultiplier = ioDesiredRadius / Math.max(ioBaseRenderA, 1e-6);
+        ioBody.updateAtTime(visualEpochMs, jupiterRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: 0,
+          orbitProfileBoost: ioOrbitBoost,
+          orbitDistanceMultiplier: ioOrbitDistanceMultiplier
+        });
+        ioBody.setTidalLockTarget?.(jupiterRaw);
+        planetRawPositions.set('Io', ioBody.root.position.clone());
+      }
+
+      if (europaBody) {
+        const europaOrbitBoost = getSatelliteOrbitProfileBoost('Jupiter');
+        const europaDesiredRadius = Math.max(jupiterRenderRadius * 1.9, earthMoonRenderDistance * EUROPA_TO_EARTH_MOON_RATIO);
+        const europaBaseRenderA = scaleOrbitRadiusPower(671_034_000, opts.cineParams.distanceScaleFactor);
+        const europaOrbitDistanceMultiplier = europaDesiredRadius / Math.max(europaBaseRenderA, 1e-6);
+        europaBody.updateAtTime(visualEpochMs, jupiterRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: 0,
+          orbitProfileBoost: europaOrbitBoost,
+          orbitDistanceMultiplier: europaOrbitDistanceMultiplier
+        });
+        europaBody.setTidalLockTarget?.(jupiterRaw);
+        planetRawPositions.set('Europa', europaBody.root.position.clone());
+      }
+
+      if (ganymedeBody) {
+        const ganymedeOrbitBoost = getSatelliteOrbitProfileBoost('Jupiter');
+        const ganymedeDesiredRadius = Math.max(jupiterRenderRadius * 2.35, earthMoonRenderDistance * GANYMEDE_TO_EARTH_MOON_RATIO);
+        const ganymedeBaseRenderA = scaleOrbitRadiusPower(1_070_412_000, opts.cineParams.distanceScaleFactor);
+        const ganymedeOrbitDistanceMultiplier = ganymedeDesiredRadius / Math.max(ganymedeBaseRenderA, 1e-6);
+        ganymedeBody.updateAtTime(visualEpochMs, jupiterRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: 0,
+          orbitProfileBoost: ganymedeOrbitBoost,
+          orbitDistanceMultiplier: ganymedeOrbitDistanceMultiplier
+        });
+        ganymedeBody.setTidalLockTarget?.(jupiterRaw);
+        planetRawPositions.set('Ganymede', ganymedeBody.root.position.clone());
+      }
+
+      if (callistoBody) {
+        const callistoOrbitBoost = getSatelliteOrbitProfileBoost('Jupiter');
+        const callistoDesiredRadius = Math.max(jupiterRenderRadius * 2.9, earthMoonRenderDistance * CALLISTO_TO_EARTH_MOON_RATIO);
+        const callistoBaseRenderA = scaleOrbitRadiusPower(1_882_709_000, opts.cineParams.distanceScaleFactor);
+        const callistoOrbitDistanceMultiplier = callistoDesiredRadius / Math.max(callistoBaseRenderA, 1e-6);
+        callistoBody.updateAtTime(visualEpochMs, jupiterRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: 0,
+          orbitProfileBoost: callistoOrbitBoost,
+          orbitDistanceMultiplier: callistoOrbitDistanceMultiplier
+        });
+        callistoBody.setTidalLockTarget?.(jupiterRaw);
+        planetRawPositions.set('Callisto', callistoBody.root.position.clone());
+      }
     }
 
     const focusBodyName = 'Sun';
@@ -254,7 +422,7 @@ export function registerSimulationTick(opts: {
       const rawPos = planetRawPositions.get(name);
       if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
       planet.setTrailRenderOffset(originOffset);
-      if (name !== 'Moon' && !holdTrails && rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
+      if (name !== 'Moon' && name !== 'Phobos' && name !== 'Deimos' && name !== 'Io' && name !== 'Europa' && name !== 'Ganymede' && name !== 'Callisto' && !holdTrails && rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
     });
     if (holdTrails) {
       opts.sun.resetTrail?.();
@@ -266,6 +434,7 @@ export function registerSimulationTick(opts: {
       opts.sun.pushTrailPoint(sunRenderRaw);
       opts.planets.forEach((planet, name) => {
         if (name === 'Moon') return;
+        if (name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
         const rawPos = planetRawPositions.get(name);
         if (rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
       });

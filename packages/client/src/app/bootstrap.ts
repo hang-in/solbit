@@ -33,6 +33,16 @@ export async function loadPlanetsAndInitScene(params: {
     getAdaptiveTrailLength,
     getGalacticTrailLengthFactor,
   } = params;
+  const galacticTrailScaleOverrideForSpeed =
+    timeParams.orbitSpeedBoost >= 0.35 && timeParams.orbitSpeedBoost < 1
+      ? {
+          ...galacticTrailScaleOverride,
+          Mercury: 4,
+          Venus: 4,
+          Earth: 4,
+          Mars: 4,
+        }
+      : galacticTrailScaleOverride;
 
   const planetsResult = await loadPlanets({
     sceneScale: engine.getSceneScale(),
@@ -51,7 +61,7 @@ export async function loadPlanetsAndInitScene(params: {
         {
           trailScaleOverride:
             frameParams.mode === "galactic"
-              ? galacticTrailScaleOverride
+              ? galacticTrailScaleOverrideForSpeed
               : undefined,
         },
       ),

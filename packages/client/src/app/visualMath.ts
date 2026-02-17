@@ -5,6 +5,8 @@ const MOON_SEMIMAJOR_METERS = 384_400_000;
 
 export const PLANET_VISUAL_RATIO: Record<string, number> = {
   Sun: 4.08,
+  Phobos: 0.158,
+  Deimos: 0.145,
   Moon: 0.22,
   Mercury: 0.75,
   Venus: 0.98,
@@ -17,6 +19,8 @@ export const PLANET_VISUAL_RATIO: Record<string, number> = {
 };
 
 export const PHYSICAL_RADII_METERS: Record<string, number> = {
+  Phobos: 11_267,
+  Deimos: 6_200,
   Moon: 1.7374e6,
   Mercury: 2.439e6,
   Venus: 6.052e6,
@@ -30,6 +34,8 @@ export const PHYSICAL_RADII_METERS: Record<string, number> = {
 
 const ORBIT_SPEED_RATIO: Record<string, number> = {
   Sun: 1.84,
+  Phobos: 1.0,
+  Deimos: 1.0,
   Moon: 1.0,
   Mercury: 1.15,
   Venus: 1.05,
@@ -42,6 +48,8 @@ const ORBIT_SPEED_RATIO: Record<string, number> = {
 };
 
 const PLANET_ORBIT_SPEED_SCALE: Record<string, number> = {
+  Phobos: 0.2,
+  Deimos: 0.2,
   Moon: 0.2,
   Jupiter: 1.25,
   Saturn: 1.35,
@@ -51,6 +59,8 @@ const PLANET_ORBIT_SPEED_SCALE: Record<string, number> = {
 };
 
 const PLANET_RENDER_ORBIT_RADIUS: Record<string, number> = {
+  Phobos: 190,
+  Deimos: 230,
   Moon: 220,
   Mercury: 180,
   Venus: 290,
@@ -63,6 +73,8 @@ const PLANET_RENDER_ORBIT_RADIUS: Record<string, number> = {
 };
 
 const PLANET_TRAIL_LENGTH_SCALE: Record<string, number> = {
+  Phobos: 0.2,
+  Deimos: 0.2,
   Moon: 0.32,
   Mercury: 0.45,
   Venus: 0.6,

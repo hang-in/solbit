@@ -158,7 +158,7 @@ export function createHudOverlay(opts: {
   brandRow.style.justifyContent = 'flex-end';
   brandRow.style.gap = '8px';
   const brandText = document.createElement('div');
-  brandText.textContent = `SOLBIT v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}`;
+  brandText.textContent = `SOLBIT v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'} beta`;
   brandText.style.color = 'rgba(255, 205, 145, 0.92)';
   brandText.style.font = '700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
   brandText.style.letterSpacing = '0.02em';

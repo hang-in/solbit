@@ -15,6 +15,21 @@ export function createTrailController(params: {
   timeParams: { orbitSpeedBoost: number };
   galacticTrailScaleOverride: Record<string, number>;
 }) {
+  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
+  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
+  const getGalacticTrailScaleOverrideForSpeed = (orbitSpeedBoost: number) =>
+    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1
+      ? {
+          ...galacticTrailScaleOverride,
+          Mercury: 4,
+          Venus: 4,
+          Earth: 4,
+          Mars: 4,
+        }
+      : galacticTrailScaleOverride;
+
   const {
     engine,
     sun,
@@ -34,7 +49,7 @@ export function createTrailController(params: {
   function reseedAllTrailsFromCurrentPose(): void {
     sun.pushTrailPoint(sun.mesh.position);
     getPlanets().forEach((p, name) => {
-      if (name === "Moon") return;
+      if (name === "Moon" || name === "Phobos" || name === "Deimos" || name === "Io" || name === "Europa" || name === "Ganymede" || name === "Callisto") return;
       p.pushTrailPoint(p.root.position);
     });
   }
@@ -74,7 +89,7 @@ export function createTrailController(params: {
     sun.enableTrail?.(scene, sunTrailLength);
 
     getPlanets().forEach((planet, name) => {
-      if (name === "Moon") return;
+      if (name === "Moon" || name === "Phobos" || name === "Deimos" || name === "Io" || name === "Europa" || name === "Ganymede" || name === "Callisto") return;
       const len = getAdaptiveTrailLength(
         name,
         frameParams.mode === "galactic"
@@ -84,7 +99,7 @@ export function createTrailController(params: {
         {
           trailScaleOverride:
             frameParams.mode === "galactic"
-              ? galacticTrailScaleOverride
+              ? getGalacticTrailScaleOverrideForSpeed(timeParams.orbitSpeedBoost)
               : undefined,
         },
       );
@@ -100,7 +115,3 @@ export function createTrailController(params: {
     rebuildAllTrails,
   };
 }
-  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
-  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only

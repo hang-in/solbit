@@ -41,11 +41,43 @@ export function createRuntimeActions(params: {
   } = params;
 
   let speedPresetIndex = initialSpeedPresetIndex;
+  const INDEX_BY_SYMBOL = Object.fromEntries(
+    SPEED_PRESETS.map((p, i) => [p.symbol, i]),
+  ) as Record<"UL" | "L" | "M" | "H", number>;
+
+  function getAllowedPresetIndices(mode: FrameMode): number[] {
+    return mode === "galactic"
+      ? [INDEX_BY_SYMBOL.M, INDEX_BY_SYMBOL.H]
+      : [INDEX_BY_SYMBOL.UL, INDEX_BY_SYMBOL.L, INDEX_BY_SYMBOL.M];
+  }
+
+  function getDefaultPresetIndexForMode(mode: FrameMode): number {
+    return INDEX_BY_SYMBOL.M;
+  }
+
+  function isPresetAllowedForMode(index: number, mode: FrameMode): boolean {
+    return getAllowedPresetIndices(mode).includes(index);
+  }
+
+  function getNextAllowedPresetIndex(mode: FrameMode): number {
+    const allowed = getAllowedPresetIndices(mode);
+    const pos = allowed.indexOf(speedPresetIndex);
+    if (pos < 0) return getDefaultPresetIndexForMode(mode);
+    return allowed[(pos + 1) % allowed.length]!;
+  }
 
   function setFrameMode(mode: FrameMode): void {
+    const prevMode = frameParams.mode;
     frameParams.mode = mode;
     frameParams.modeLabel = mode;
     hud()?.setFrame(mode);
+    if (mode === "galactic" && prevMode !== "galactic") {
+      // Always enter galactic at M, regardless of previous classic speed.
+      applySpeedPreset(INDEX_BY_SYMBOL.M);
+    } else if (!isPresetAllowedForMode(speedPresetIndex, mode)) {
+      // Keep speed valid for the current frame mode constraints.
+      applySpeedPreset(getDefaultPresetIndexForMode(mode));
+    }
     const enabled = mode === "galactic";
     galacticParams.enabled = enabled;
     sun.setGalacticParams({ enabled });
@@ -68,7 +100,10 @@ export function createRuntimeActions(params: {
   }
 
   function applySpeedPreset(index: number): void {
-    speedPresetIndex = (index + SPEED_PRESETS.length) % SPEED_PRESETS.length;
+    const normalized = (index + SPEED_PRESETS.length) % SPEED_PRESETS.length;
+    speedPresetIndex = isPresetAllowedForMode(normalized, frameParams.mode)
+      ? normalized
+      : getDefaultPresetIndexForMode(frameParams.mode);
     const preset = SPEED_PRESETS[speedPresetIndex];
     const rotationVisualMultiplier = getRotationSpeedBoostForOrbitBoost(
       preset.value,
@@ -83,7 +118,7 @@ export function createRuntimeActions(params: {
   }
 
   function toggleSpeedPreset(): void {
-    applySpeedPreset(speedPresetIndex + 1);
+    applySpeedPreset(getNextAllowedPresetIndex(frameParams.mode));
   }
 
   function getSpeedPresetIndex(): number {
