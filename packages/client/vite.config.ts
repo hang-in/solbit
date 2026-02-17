@@ -23,7 +23,6 @@ export default defineConfig({
     dedupe: ['three', 'three/webgpu', 'three/tsl', 'three/examples/jsm', 'three/addons'],
     alias: [
       { find: '@solbit/shared', replacement: resolve(__dirname, '../../shared/src/index.ts') },
-      { find: /^three$/, replacement: 'three/webgpu' },
       { find: 'three/addons/', replacement: 'three/examples/jsm/' }
     ]
   },
