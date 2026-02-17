@@ -7,35 +7,35 @@ export function setupSunShaderGui(opts: {
   initialBloomParams?: Partial<any>;
 }) {
   const sunParams = {
-    noiseScale: 0.2,
-    noiseSpeed: 0.2,
-    intensity: 0.9,
-    pulseSpeed: 1.5,
-    warpStrength: 0.05,
+    noiseScale: 0.5,
+    noiseSpeed: 0.02,
+    intensity: 4,
+    pulseSpeed: 0.5,
+    warpStrength: 0.15,
     coronaScale: 1.03,
-    coronaIntensity: 1.0,
-    coronaOpacity: 0.9,
-    coronaFresnelPower: 2.6,
-    coronaStreakDensity: 1.0,
-    coronaStreakStrength: 1.0,
-    coronaSpeed: 1.0,
-    rimPower: 2.4,
-    rimIntensity: 1.0,
+    coronaIntensity: 0.5,
+    coronaOpacity: 0.1,
+    coronaFresnelPower: 1.0,
+    coronaStreakDensity: 2.0,
+    coronaStreakStrength: 1.2,
+    coronaSpeed: 0.0,
+    rimPower: 4.0,
+    rimIntensity: 0.5,
     coronaWarpStrength: 0.08,
     coronaNoiseScale1: 1.0,
     coronaNoiseScale2: 2.1,
-    displaceAmp: 0.002,
-    displaceScale: 2.4,
-    displaceSpeed: 0.7,
+    displaceAmp: 0.005,
+    displaceScale: 8.0,
+    displaceSpeed: 0.0,
     debugMode: 0
   };
   const bloomParams = {
     enabled: true,
     selectiveSunBloom: true,
-    threshold: 0.4,
-    strength: 1.8,
-    radius: 0.25,
-    selectiveSunThreshold: 0.5
+    threshold: 0.0,
+    strength: 1.18,
+    radius: 0.0,
+    selectiveSunThreshold: 0.53
   };
   if (opts.initialSunParams) Object.assign(sunParams, opts.initialSunParams);
   if (opts.initialBloomParams) Object.assign(bloomParams, opts.initialBloomParams);
