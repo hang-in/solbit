@@ -43,6 +43,21 @@ export function createHudOverlay(opts: {
   });
   opts.root.appendChild(logo);
 
+  const versionTag = document.createElement('div');
+  versionTag.style.position = 'fixed';
+  versionTag.style.left = '60px';
+  versionTag.style.top = '12px';
+  versionTag.style.height = '38px';
+  versionTag.style.display = 'flex';
+  versionTag.style.alignItems = 'center';
+  versionTag.style.zIndex = '40';
+  versionTag.style.color = 'rgba(255, 196, 126, 0.9)';
+  versionTag.style.font = '600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  versionTag.style.userSelect = 'none';
+  versionTag.style.pointerEvents = 'none';
+  versionTag.textContent = `v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}`;
+  opts.root.appendChild(versionTag);
+
   const panel = document.createElement('div');
   panel.style.position = 'fixed';
   panel.style.right = '12px';
