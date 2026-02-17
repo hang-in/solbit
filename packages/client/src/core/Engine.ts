@@ -183,7 +183,7 @@ export class Engine {
         (this.camera as any).position.copy(newPos);
         this.controls.target.copy(target);
       }
-      if (this.controls) this.controls.update();
+      if (this.controls?.enabled) this.controls.update();
       this.exposureController.update(Math.max(0, dt) / 1000);
       (this.renderer as any).toneMappingExposure = this.exposureController.getExposureMultiplier();
       if (this.postProcessing) this.postProcessing.render();

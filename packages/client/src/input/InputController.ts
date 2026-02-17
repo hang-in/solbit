@@ -1,21 +1,26 @@
-import { pickBody } from './Picking.js';
+import { pickBody, type PickHit } from './Picking.js';
 
 export class InputController {
   private canvas: HTMLCanvasElement;
   private getCamera: () => any;
   private getSunMesh: () => any;
   private getPlanetMeshes: () => any[];
-  private onPick: (hit: { type: 'planet'; name: string } | { type: 'sun' } | null) => void;
+  private onPick: (hit: PickHit | null) => void;
+  private onDoublePick: (hit: PickHit | null) => void;
   private onWheel: () => void;
   private onPointerDownBound: (ev: PointerEvent) => void;
   private onWheelBound: (ev: WheelEvent) => void;
+  private lastPointerDownMs = 0;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
 
   constructor(opts: {
     canvas: HTMLCanvasElement;
     getCamera: () => any;
     getSunMesh: () => any;
     getPlanetMeshes: () => any[];
-    onPick: (hit: { type: 'planet'; name: string } | { type: 'sun' } | null) => void;
+    onPick: (hit: PickHit | null) => void;
+    onDoublePick?: (hit: PickHit | null) => void;
     onWheel: () => void;
   }) {
     this.canvas = opts.canvas;
@@ -23,8 +28,16 @@ export class InputController {
     this.getSunMesh = opts.getSunMesh;
     this.getPlanetMeshes = opts.getPlanetMeshes;
     this.onPick = opts.onPick;
+    this.onDoublePick = opts.onDoublePick ?? (() => {});
     this.onWheel = opts.onWheel;
     this.onPointerDownBound = (ev) => {
+      const now = performance.now();
+      const dt = now - this.lastPointerDownMs;
+      const dx = ev.clientX - this.lastPointerX;
+      const dy = ev.clientY - this.lastPointerY;
+      const dist2 = dx * dx + dy * dy;
+      const isDoublePrimaryClick = ev.button === 0 && dt <= 300 && dist2 <= 100;
+
       const hit = pickBody(
         ev,
         this.canvas,
@@ -32,7 +45,14 @@ export class InputController {
         this.getSunMesh(),
         this.getPlanetMeshes()
       );
-      this.onPick(hit as any);
+      if (isDoublePrimaryClick) {
+        this.onDoublePick(hit);
+      } else {
+        this.onPick(hit as any);
+      }
+      this.lastPointerDownMs = now;
+      this.lastPointerX = ev.clientX;
+      this.lastPointerY = ev.clientY;
     };
     this.onWheelBound = () => this.onWheel();
   }

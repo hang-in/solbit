@@ -299,6 +299,59 @@ planets = planetsResult.planets;
 state.loaded = planets.size;
 
 const cameraController = new CameraController();
+const firstPersonLandingState = {
+  active: false,
+  bodyName: "" as string,
+  restoreCameraPos: new THREE.Vector3(),
+  restoreTarget: new THREE.Vector3(),
+  restoreControlsEnabled: true,
+  restoreFov: 60,
+  restoreFar: 200000,
+  restoreSpeedPresetIndex: -1,
+  restoreOrbitSpeedBoost: 0,
+  restoreRotationSpeedBoost: 0,
+  offsetFromCenter: new THREE.Vector3(),
+  headingTangent: new THREE.Vector3(0, 0, 1),
+  localSurfacePoint: new THREE.Vector3(),
+  localHeadingTangent: new THREE.Vector3(0, 0, 1),
+  pitchRad: 0.08,
+  surfaceRadius: 1,
+  bodyRadius: 1,
+  eyeHeight: 1,
+  moveSpeed: 1,
+  keyW: false,
+  keyA: false,
+  keyS: false,
+  keyD: false,
+  keyShift: false,
+  keyLookLeft: false,
+  keyLookRight: false,
+  keyLookUp: false,
+  keyLookDown: false,
+  lastLookX: 0,
+  lastLookY: 0,
+  hasLastLook: false,
+  pointerLocked: false,
+  lookDrag: false,
+  lookDeltaX: 0,
+  lookDeltaY: 0,
+  lookSmoothX: 0,
+  lookSmoothY: 0,
+};
+const mainCanvas = engine.getRenderer().domElement as HTMLCanvasElement;
+const LANDING_MODE_ORBIT_SPEED_BOOST = 0.005;
+const LANDING_MODE_ROTATION_SPEED_BOOST = 0.0015;
+const DEFAULT_SPACE_VIEW_FILL = 0.55;
+
+function requestFirstPersonPointerLock() {
+  if (!firstPersonLandingState.active) return;
+  if (document.pointerLockElement === mainCanvas) return;
+  (mainCanvas as any)
+    .requestPointerLock?.({ unadjustedMovement: true })
+    ?.catch?.(() => {
+      mainCanvas.requestPointerLock?.();
+    });
+}
 
 function fitSolarSystem() {
   const { pos, target } = getFitSolarSystemPose({
@@ -307,6 +360,12 @@ function fitSolarSystem() {
   });
   engine.setFollowTarget(null);
   (engine as any).animateCameraTo(pos, target, 850);
+}
+
+function goToDefaultSpaceView() {
+  enterGlobalMode(0);
+  const landingRadius = getLandingRadius({ sun, cineParams });
+  engine.focusOnSphere(sun.mesh.position, landingRadius, DEFAULT_SPACE_VIEW_FILL);
 }
 
 function enterGlobalMode(durationMs = 650) {
@@ -349,6 +408,268 @@ function focusCameraOnBody(bodyName: string, durationMs = 700) {
   });
 }
 
+function exitFirstPersonLanding() {
+  if (!firstPersonLandingState.active) return;
+  const controls = (engine as any).getControls?.();
+  camera.fov = firstPersonLandingState.restoreFov;
+  camera.far = firstPersonLandingState.restoreFar;
+  camera.updateProjectionMatrix();
+  camera.up.set(0, 1, 0);
+  engine.setFollowTarget(null);
+  if (controls) {
+    controls.enabled = true;
+    controls.update();
+  }
+  if (firstPersonLandingState.restoreSpeedPresetIndex >= 0) {
+    applySpeedPreset(firstPersonLandingState.restoreSpeedPresetIndex);
+  } else {
+    timeParams.orbitSpeedBoost = firstPersonLandingState.restoreOrbitSpeedBoost;
+    timeParams.rotationSpeedBoost = firstPersonLandingState.restoreRotationSpeedBoost;
+    sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
+  }
+  firstPersonLandingState.restoreSpeedPresetIndex = -1;
+  firstPersonLandingState.keyW = false;
+  firstPersonLandingState.keyA = false;
+  firstPersonLandingState.keyS = false;
+  firstPersonLandingState.keyD = false;
+  firstPersonLandingState.keyShift = false;
+  firstPersonLandingState.keyLookLeft = false;
+  firstPersonLandingState.keyLookRight = false;
+  firstPersonLandingState.keyLookUp = false;
+  firstPersonLandingState.keyLookDown = false;
+  firstPersonLandingState.hasLastLook = false;
+  firstPersonLandingState.lookDrag = false;
+  firstPersonLandingState.pointerLocked = false;
+  firstPersonLandingState.lookDeltaX = 0;
+  firstPersonLandingState.lookDeltaY = 0;
+  firstPersonLandingState.lookSmoothX = 0;
+  firstPersonLandingState.lookSmoothY = 0;
+  firstPersonLandingState.bodyName = "";
+  firstPersonLandingState.active = false;
+  if (document.pointerLockElement === mainCanvas) {
+    document.exitPointerLock?.();
+  }
+  goToDefaultSpaceView();
+}
+
+function enterFirstPersonLanding(hit: any) {
+  if (frameParams.mode === "galactic") return;
+  if (!hit || hit.type !== "planet" || !hit.name) return;
+  const bodyName = String(hit.name);
+  const body = planets.get(bodyName);
+  if (!body || !hit.point) return;
+  engine.setFollowTarget(null);
+  firstPersonLandingState.restoreSpeedPresetIndex =
+    runtimeActions?.getSpeedPresetIndex?.() ?? -1;
+  firstPersonLandingState.restoreOrbitSpeedBoost = timeParams.orbitSpeedBoost;
+  firstPersonLandingState.restoreRotationSpeedBoost = timeParams.rotationSpeedBoost;
+  timeParams.orbitSpeedBoost = LANDING_MODE_ORBIT_SPEED_BOOST;
+  timeParams.rotationSpeedBoost = LANDING_MODE_ROTATION_SPEED_BOOST;
+  sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
+
+  const controls = (engine as any).getControls?.();
+  firstPersonLandingState.restoreCameraPos.copy(camera.position);
+  firstPersonLandingState.restoreFov = camera.fov ?? 60;
+  firstPersonLandingState.restoreFar = camera.far ?? 200000;
+  camera.fov = 72;
+  camera.far = Math.max(firstPersonLandingState.restoreFar, 600000);
+  camera.updateProjectionMatrix();
+  if (controls) {
+    firstPersonLandingState.restoreTarget.copy(controls.target);
+    firstPersonLandingState.restoreControlsEnabled = controls.enabled;
+  }
+
+  const center = new THREE.Vector3();
+  body.root.getWorldPosition(center);
+  const normal = hit.point.clone().sub(center);
+  if (normal.lengthSq() < 1e-10) return;
+  normal.normalize();
+
+  const eyeHeight = Math.max(0.02, getFocusBodyRenderRadius(bodyName) * 0.0025);
+  const camPos = hit.point.clone().addScaledVector(normal, eyeHeight);
+  const camForward = new THREE.Vector3();
+  camera.getWorldDirection(camForward);
+  const tangentForward = getStableTangentOnSurface(normal, camForward);
+  const lookDir = tangentForward
+    .clone()
+    .multiplyScalar(0.96)
+    .add(normal.clone().multiplyScalar(0.28))
+    .normalize();
+  const lookTarget = camPos.clone().addScaledVector(lookDir, 300);
+
+  camera.position.copy(camPos);
+  camera.lookAt(lookTarget);
+  firstPersonLandingState.localSurfacePoint.copy(
+    body.mesh.worldToLocal(hit.point.clone()),
+  );
+  firstPersonLandingState.offsetFromCenter.copy(camPos).sub(center);
+  firstPersonLandingState.headingTangent.copy(tangentForward);
+  const marsWorldQ = new THREE.Quaternion();
+  body.mesh.getWorldQuaternion(marsWorldQ);
+  const marsWorldQInv = marsWorldQ.clone().invert();
+  firstPersonLandingState.localHeadingTangent
+    .copy(tangentForward)
+    .applyQuaternion(marsWorldQInv)
+    .normalize();
+  firstPersonLandingState.pitchRad = 0.12;
+  firstPersonLandingState.eyeHeight = eyeHeight;
+  firstPersonLandingState.bodyRadius = Math.max(
+    1e-3,
+    getFocusBodyRenderRadius(bodyName),
+  );
+  firstPersonLandingState.surfaceRadius = firstPersonLandingState.bodyRadius + eyeHeight;
+  firstPersonLandingState.moveSpeed = Math.max(
+    0.02,
+    firstPersonLandingState.bodyRadius * 0.015,
+  );
+  if (controls) {
+    controls.enabled = false;
+    controls.target.copy(hit.point);
+  }
+  firstPersonLandingState.hasLastLook = false;
+  firstPersonLandingState.lookDrag = false;
+  firstPersonLandingState.lookSmoothX = 0;
+  firstPersonLandingState.lookSmoothY = 0;
+  firstPersonLandingState.bodyName = bodyName;
+  firstPersonLandingState.active = true;
+  requestFirstPersonPointerLock();
+}
+
+function getStableTangentOnSurface(normalWorld: any, preferred?: any) {
+  const n = normalWorld.clone().normalize();
+  if (preferred && preferred.lengthSq() > 1e-8) {
+    const t = preferred
+      .clone()
+      .sub(n.clone().multiplyScalar(preferred.dot(n)));
+    if (t.lengthSq() > 1e-8) return t.normalize();
+  }
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const worldRight = new THREE.Vector3(1, 0, 0);
+  const helper = Math.abs(n.dot(worldUp)) > 0.92 ? worldRight : worldUp;
+  const t = new THREE.Vector3().crossVectors(helper, n);
+  if (t.lengthSq() > 1e-8) return t.normalize();
+  return new THREE.Vector3().crossVectors(worldRight, n).normalize();
+}
+
+function enterFirstPersonLandingOnBodyFromView(bodyName: string) {
+  if (frameParams.mode === "galactic") return;
+  const body = planets.get(bodyName);
+  if (!body) return;
+  const center = new THREE.Vector3();
+  body.root.getWorldPosition(center);
+  const normalFromCenter = camera.position.clone().sub(center);
+  if (normalFromCenter.lengthSq() < 1e-10) return;
+  normalFromCenter.normalize();
+  const surfacePoint = center
+    .clone()
+    .addScaledVector(normalFromCenter, getFocusBodyRenderRadius(bodyName));
+  enterFirstPersonLanding({
+    type: "planet",
+    name: bodyName,
+    point: surfacePoint,
+  });
+}
+
+window.addEventListener("keydown", (ev) => {
+  if (firstPersonLandingState.active && (
+    ev.code === "KeyW" ||
+    ev.code === "KeyA" ||
+    ev.code === "KeyS" ||
+    ev.code === "KeyD" ||
+    ev.code === "ShiftLeft" ||
+    ev.code === "ShiftRight" ||
+    ev.code === "ArrowLeft" ||
+    ev.code === "ArrowRight" ||
+    ev.code === "ArrowUp" ||
+    ev.code === "ArrowDown"
+  )) {
+    ev.preventDefault();
+  }
+  if (ev.code === "KeyW") firstPersonLandingState.keyW = true;
+  if (ev.code === "KeyA") firstPersonLandingState.keyA = true;
+  if (ev.code === "KeyS") firstPersonLandingState.keyS = true;
+  if (ev.code === "KeyD") firstPersonLandingState.keyD = true;
+  if (ev.code === "ShiftLeft" || ev.code === "ShiftRight") firstPersonLandingState.keyShift = true;
+  if (ev.code === "ArrowLeft") firstPersonLandingState.keyLookLeft = true;
+  if (ev.code === "ArrowRight") firstPersonLandingState.keyLookRight = true;
+  if (ev.code === "ArrowUp") firstPersonLandingState.keyLookUp = true;
+  if (ev.code === "ArrowDown") firstPersonLandingState.keyLookDown = true;
+  if (ev.key === "Escape" && firstPersonLandingState.active) {
+    ev.preventDefault();
+    exitFirstPersonLanding();
+    return;
+  }
+  if (ev.key === "1") return enterFirstPersonLandingOnBodyFromView("Mercury");
+  if (ev.key === "2") return enterFirstPersonLandingOnBodyFromView("Venus");
+  if (ev.key === "3") return enterFirstPersonLandingOnBodyFromView("Earth");
+  if (ev.key === "4") return enterFirstPersonLandingOnBodyFromView("Mars");
+  if (ev.key === "5") return enterFirstPersonLandingOnBodyFromView("Jupiter");
+  if (ev.key === "6") return enterFirstPersonLandingOnBodyFromView("Saturn");
+  if (ev.key === "7") return enterFirstPersonLandingOnBodyFromView("Uranus");
+  if (ev.key === "8") return enterFirstPersonLandingOnBodyFromView("Neptune");
+});
+window.addEventListener("keyup", (ev) => {
+  if (ev.code === "KeyW") firstPersonLandingState.keyW = false;
+  if (ev.code === "KeyA") firstPersonLandingState.keyA = false;
+  if (ev.code === "KeyS") firstPersonLandingState.keyS = false;
+  if (ev.code === "KeyD") firstPersonLandingState.keyD = false;
+  if (ev.code === "ShiftLeft" || ev.code === "ShiftRight") firstPersonLandingState.keyShift = false;
+  if (ev.code === "ArrowLeft") firstPersonLandingState.keyLookLeft = false;
+  if (ev.code === "ArrowRight") firstPersonLandingState.keyLookRight = false;
+  if (ev.code === "ArrowUp") firstPersonLandingState.keyLookUp = false;
+  if (ev.code === "ArrowDown") firstPersonLandingState.keyLookDown = false;
+});
+
+function handleFirstPersonLookMove(ev: MouseEvent | PointerEvent) {
+  if (!firstPersonLandingState.active) return;
+  let dx = Number((ev as any).movementX ?? (ev as any).mozMovementX ?? (ev as any).webkitMovementX ?? 0);
+  let dy = Number((ev as any).movementY ?? (ev as any).mozMovementY ?? (ev as any).webkitMovementY ?? 0);
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
+    if (!firstPersonLandingState.hasLastLook) {
+      firstPersonLandingState.lastLookX = ev.clientX;
+      firstPersonLandingState.lastLookY = ev.clientY;
+      firstPersonLandingState.hasLastLook = true;
+      return;
+    }
+    dx = ev.clientX - firstPersonLandingState.lastLookX;
+    dy = ev.clientY - firstPersonLandingState.lastLookY;
+  }
+  firstPersonLandingState.lastLookX = ev.clientX;
+  firstPersonLandingState.lastLookY = ev.clientY;
+  firstPersonLandingState.hasLastLook = true;
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return;
+  firstPersonLandingState.lookDeltaX += dx;
+  firstPersonLandingState.lookDeltaY += dy;
+}
+window.addEventListener("mousemove", handleFirstPersonLookMove);
+window.addEventListener("pointermove", handleFirstPersonLookMove as any);
+document.addEventListener("pointerlockchange", () => {
+  const wasLocked = firstPersonLandingState.pointerLocked;
+  firstPersonLandingState.pointerLocked = document.pointerLockElement === mainCanvas;
+  firstPersonLandingState.hasLastLook = false;
+  if (firstPersonLandingState.active && wasLocked && !firstPersonLandingState.pointerLocked) {
+    exitFirstPersonLanding();
+  }
+});
+document.addEventListener("pointerlockerror", () => {
+  firstPersonLandingState.pointerLocked = false;
+});
+mainCanvas.addEventListener("mousedown", (ev) => {
+  if (!firstPersonLandingState.active) return;
+  if (ev.button !== 0) return;
+  firstPersonLandingState.lookDrag = true;
+  firstPersonLandingState.hasLastLook = false;
+  requestFirstPersonPointerLock();
+});
+window.addEventListener("mouseup", () => {
+  firstPersonLandingState.lookDrag = false;
+  firstPersonLandingState.hasLastLook = false;
+});
+mainCanvas.addEventListener("contextmenu", (ev) => {
+  if (!firstPersonLandingState.active) return;
+  ev.preventDefault();
+});
+
 setupCornerGizmoIfDesktop({
   enabled: !isMobileViewport(),
   root: app,
@@ -373,6 +694,7 @@ createInput({
   sun,
   planets: () => planets,
   onPick: (hit) => {
+    if (firstPersonLandingState.active) return;
     if (frameParams.mode === "galactic") return;
     if (!hit) return;
     debugFocusLog({
@@ -391,18 +713,16 @@ createInput({
       focusCameraOnBody("Sun");
     }
   },
+  onDoublePick: (hit) => {
+    enterFirstPersonLanding(hit);
+  },
 });
 
 applySunVisualScale();
 sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
 spaceBackground.setRenderMode('dome');
 spaceBackground.setFrameMode(frameParams.mode);
-enterGlobalMode(0);
-// Landing framing: keep global angle, but zoom to include inner planets (Mercury/Venus/Earth/Mars).
-{
-  const landingRadius = getLandingRadius({ sun, cineParams });
-  engine.focusOnSphere(sun.mesh.position, landingRadius, 0.68);
-}
+goToDefaultSpaceView();
 applySpeedPreset(initialClampedSpeedPresetIndex);
 
 startSyncAndSimulation({
@@ -424,6 +744,152 @@ startSyncAndSimulation({
   cameraController,
   getFocusBodyRenderRadius,
   onUnfocus: () => enterGlobalMode(700),
+});
+
+engine.onTick((dt) => {
+  if (!firstPersonLandingState.active) return;
+  const body = planets.get(firstPersonLandingState.bodyName);
+  if (!body) return;
+  const dtSec = Math.max(0, dt) / 1000;
+  const mouseSensitivity = 0.0017;
+  const rawMouseDx = firstPersonLandingState.lookDeltaX;
+  const rawMouseDy = firstPersonLandingState.lookDeltaY;
+  firstPersonLandingState.lookDeltaX = 0;
+  firstPersonLandingState.lookDeltaY = 0;
+  // Low-pass filter to reduce jitter while keeping response snappy.
+  firstPersonLandingState.lookSmoothX =
+    firstPersonLandingState.lookSmoothX * 0.58 + rawMouseDx * 0.42;
+  firstPersonLandingState.lookSmoothY =
+    firstPersonLandingState.lookSmoothY * 0.58 + rawMouseDy * 0.42;
+  const mouseDx = firstPersonLandingState.lookSmoothX;
+  const mouseDy = firstPersonLandingState.lookSmoothY;
+
+  const marsWorldQ = new THREE.Quaternion();
+  body.mesh.getWorldQuaternion(marsWorldQ);
+  const marsWorldQInv = marsWorldQ.clone().invert();
+  const center = new THREE.Vector3();
+  body.root.getWorldPosition(center);
+
+  const surfaceWorldForLook = body.mesh.localToWorld(
+    firstPersonLandingState.localSurfacePoint.clone(),
+  );
+  const normalForLook = surfaceWorldForLook.clone().sub(center).normalize();
+  const headingForLook = firstPersonLandingState.localHeadingTangent
+    .clone()
+    .applyQuaternion(marsWorldQ)
+    .normalize();
+  headingForLook.copy(getStableTangentOnSurface(normalForLook, headingForLook));
+  if (Math.abs(mouseDx) > 1e-6 || Math.abs(mouseDy) > 1e-6) {
+    headingForLook.applyAxisAngle(normalForLook, -mouseDx * mouseSensitivity);
+    headingForLook.copy(getStableTangentOnSurface(normalForLook, headingForLook));
+    firstPersonLandingState.localHeadingTangent
+      .copy(headingForLook)
+      .applyQuaternion(marsWorldQInv)
+      .normalize();
+    firstPersonLandingState.pitchRad = THREE.MathUtils.clamp(
+      firstPersonLandingState.pitchRad - mouseDy * mouseSensitivity,
+      -1.35,
+      1.2,
+    );
+  }
+
+  if (dtSec > 0) {
+    const keyLookSpeed = 1.5;
+    const keyYaw =
+      (firstPersonLandingState.keyLookRight ? 1 : 0) -
+      (firstPersonLandingState.keyLookLeft ? 1 : 0);
+    const keyPitch =
+      (firstPersonLandingState.keyLookUp ? 1 : 0) -
+      (firstPersonLandingState.keyLookDown ? 1 : 0);
+    if (keyYaw !== 0 || keyPitch !== 0) {
+      const normalForLook = firstPersonLandingState.localSurfacePoint
+        .clone()
+        .normalize()
+        .applyQuaternion(marsWorldQ)
+        .normalize();
+      const headingForLook = firstPersonLandingState.localHeadingTangent
+        .clone()
+        .applyQuaternion(marsWorldQ)
+        .normalize();
+      headingForLook.applyAxisAngle(normalForLook, -keyYaw * keyLookSpeed * dtSec);
+      headingForLook.copy(getStableTangentOnSurface(normalForLook, headingForLook));
+      firstPersonLandingState.localHeadingTangent
+        .copy(headingForLook)
+        .applyQuaternion(marsWorldQInv)
+        .normalize();
+      firstPersonLandingState.pitchRad = THREE.MathUtils.clamp(
+        firstPersonLandingState.pitchRad + keyPitch * keyLookSpeed * dtSec,
+        -1.35,
+        1.2,
+      );
+    }
+  }
+
+  const surfaceWorld = body.mesh.localToWorld(
+    firstPersonLandingState.localSurfacePoint.clone(),
+  );
+  const normal = surfaceWorld.clone().sub(center).normalize();
+  const headingWorld = firstPersonLandingState.localHeadingTangent
+    .clone()
+    .applyQuaternion(marsWorldQ)
+    .normalize();
+  headingWorld.copy(getStableTangentOnSurface(normal, headingWorld));
+  const right = normal.clone().cross(headingWorld).normalize();
+  const moveRaw = new THREE.Vector3();
+  if (firstPersonLandingState.keyW) moveRaw.add(headingWorld);
+  if (firstPersonLandingState.keyS) moveRaw.sub(headingWorld);
+  if (firstPersonLandingState.keyA) moveRaw.add(right);
+  if (firstPersonLandingState.keyD) moveRaw.sub(right);
+  let movedSurfaceWorld = surfaceWorld.clone();
+  if (moveRaw.lengthSq() > 1e-8 && dtSec > 0) {
+    const sprintMult = firstPersonLandingState.keyShift ? 5.2 : 1.0;
+    moveRaw
+      .normalize()
+      .multiplyScalar(firstPersonLandingState.moveSpeed * sprintMult * dtSec);
+    movedSurfaceWorld.add(moveRaw);
+    movedSurfaceWorld
+      .sub(center)
+      .normalize()
+      .multiplyScalar(firstPersonLandingState.bodyRadius)
+      .add(center);
+    firstPersonLandingState.localSurfacePoint.copy(
+      body.mesh.worldToLocal(movedSurfaceWorld.clone()),
+    );
+  }
+
+  const updatedSurfaceWorld = body.mesh.localToWorld(
+    firstPersonLandingState.localSurfacePoint.clone(),
+  );
+  const updatedNormal = updatedSurfaceWorld.clone().sub(center).normalize();
+  const updatedHeading = firstPersonLandingState.localHeadingTangent
+    .clone()
+    .applyQuaternion(marsWorldQ)
+    .normalize()
+    .sub(updatedNormal.clone().multiplyScalar(
+      firstPersonLandingState.localHeadingTangent
+        .clone()
+        .applyQuaternion(marsWorldQ)
+        .normalize()
+        .dot(updatedNormal),
+    ))
+    .normalize();
+  firstPersonLandingState.localHeadingTangent
+    .copy(updatedHeading)
+    .applyQuaternion(marsWorldQInv)
+    .normalize();
+  const camPos = updatedSurfaceWorld
+    .clone()
+    .addScaledVector(updatedNormal, firstPersonLandingState.eyeHeight);
+  firstPersonLandingState.offsetFromCenter.copy(camPos).sub(center);
+  const forward = updatedHeading
+    .clone()
+    .multiplyScalar(Math.cos(firstPersonLandingState.pitchRad))
+    .add(updatedNormal.clone().multiplyScalar(Math.sin(firstPersonLandingState.pitchRad)))
+    .normalize();
+
+  camera.position.copy(camPos);
+  camera.up.copy(updatedNormal);
+  camera.lookAt(camPos.clone().add(forward.multiplyScalar(600)));
 });
 
 engine.start();
