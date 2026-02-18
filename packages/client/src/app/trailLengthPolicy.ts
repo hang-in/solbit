@@ -11,11 +11,11 @@ const GALACTIC_OUTER_CAP_BODIES = new Set([
 ]);
 
 function getGalacticPlanetTrailModeMult(orbitSpeedBoost: number) {
-  return orbitSpeedBoost < 0.35 ? 10 : 1; // L only
+  return orbitSpeedBoost < 0.5 ? 10 : 1; // L only
 }
 
 function getGalacticSunTrailModeMult(orbitSpeedBoost: number) {
-  return orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
+  return orbitSpeedBoost >= 0.5 && orbitSpeedBoost < 2 ? 5 : 1; // M only
 }
 
 export function getPlanetTrailLengthByMode(params: {

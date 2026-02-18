@@ -48,7 +48,7 @@ export function createRuntimeActions(params: {
 
   function getAllowedPresetIndices(mode: FrameMode): number[] {
     return mode === "galactic"
-      ? [INDEX_BY_SYMBOL.M, INDEX_BY_SYMBOL.H]
+      ? [INDEX_BY_SYMBOL.M, INDEX_BY_SYMBOL.H, INDEX_BY_SYMBOL.UH]
       : [INDEX_BY_SYMBOL.UL, INDEX_BY_SYMBOL.L, INDEX_BY_SYMBOL.M, INDEX_BY_SYMBOL.H];
   }
 

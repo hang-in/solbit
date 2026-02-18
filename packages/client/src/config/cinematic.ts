@@ -64,7 +64,7 @@ export const CINEMATIC_DEFAULTS = {
   baseSizeMultiplier: 260,
   sizeCompressionPower: 0.3,
   sunSizeScale: 0.75,
-  orbitSpeedBoost: 0.2,
+  orbitSpeedBoost: 0.125,
   rotationSpeedBoost: 1.0,
   trail: true,
   trailLength: 320,

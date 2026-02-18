@@ -152,9 +152,10 @@ export function createInput(params: {
   planets: () => Map<string, any>;
   onPick: (hit: any) => void;
   onDoublePick?: (hit: any) => void;
+  onHover?: (hit: any) => void;
   onWheel?: (ev: WheelEvent) => void;
 }) {
-  const { engine, sun, planets, onPick, onDoublePick, onWheel } = params;
+  const { engine, sun, planets, onPick, onDoublePick, onHover, onWheel } = params;
   const input = new InputController({
     canvas: engine.getRenderer().domElement as HTMLCanvasElement,
     getCamera: () => engine.getCamera(),
@@ -162,6 +163,7 @@ export function createInput(params: {
     getPlanetMeshes: () => Array.from(planets().values()).map((p) => p.mesh),
     onPick,
     onDoublePick,
+    onHover,
     onWheel: onWheel ?? (() => {}),
   });
   input.mount();

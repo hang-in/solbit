@@ -66,6 +66,8 @@ const MARS_SATELLITE_VISUAL_ORBIT_SCALE = 0.02;
 const JUPITER_SATELLITE_VISUAL_ORBIT_SCALE = 0.028;
 const BINARY_HIGH_SPEED_RATIO_BOOST = 2.5;
 const M_SPEED_ORBIT_BOOST_REFERENCE = 0.5;
+const H_SPEED_THRESHOLD = 2.0;
+const UH_SPEED_THRESHOLD = 4.0;
 const OUTER_PLANET_NAMES = new Set(['Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Pluto']);
 const GALACTIC_OUTER_COMPRESS_FROM_JUPITER = new Set(['Saturn', 'Uranus', 'Neptune']);
 const GALACTIC_OUTER_SPACING_FROM_JUPITER_SCALE = 0.5;
@@ -123,6 +125,10 @@ export function registerSimulationTick(opts: {
     const effectiveRotationSpeedBoost = motionFreeze ? 0 : Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1);
     const effectiveOrbitVisibilityBoost = motionFreeze ? 0 : opts.timeParams.orbitVisibilityBoost;
     const isHighSpeedPreset = effectiveOrbitSpeedBoost >= 1;
+    const galacticSpinDamping =
+      opts.frameParams.mode === 'galactic'
+        ? (effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD ? 0.62 : effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD ? 0.78 : 1)
+        : 1;
     const getOuterPlanetSpinOrbitBoost = (planetName: string, orbitProfileBoost: number) => {
       if (!isHighSpeedPreset || !OUTER_PLANET_NAMES.has(planetName)) return orbitProfileBoost;
       // High-speed compression: keep outer-planet spin slower than M for readability.
@@ -130,7 +136,11 @@ export function registerSimulationTick(opts: {
         0.001,
         opts.getPlanetOrbitBoost(planetName, M_SPEED_ORBIT_BOOST_REFERENCE),
       );
-      return Math.max(0.001, Math.min(mBaseBoost * 0.78, orbitProfileBoost * 0.14));
+      const compressed = Math.max(0.001, Math.min(mBaseBoost * 0.78, orbitProfileBoost * 0.14));
+      if (opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
+        return compressed * 0.72;
+      }
+      return compressed;
     };
     const getSatelliteOrbitProfileBoost = (parentName: string) => {
       if (motionFreeze) return 0;
@@ -156,7 +166,14 @@ export function registerSimulationTick(opts: {
       }
       if (parentName === 'Jupiter') {
         // 30% slower than previous Jupiter-moon visual speed.
-        return Math.max(0.001, parentBaseBoost * JUPITER_SATELLITE_VISUAL_ORBIT_SCALE);
+        const base = Math.max(0.001, parentBaseBoost * JUPITER_SATELLITE_VISUAL_ORBIT_SCALE);
+        if (opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
+          return base * 0.72;
+        }
+        return base;
+      }
+      if (opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
+        return parentBaseBoost * 0.78;
       }
       return parentBaseBoost;
     };
@@ -244,17 +261,17 @@ export function registerSimulationTick(opts: {
       last = now;
     }
 
-    const isClassicHighSpeed = opts.frameParams.mode === 'cinematic' && effectiveOrbitSpeedBoost >= 3;
+    const isClassicHighSpeed = opts.frameParams.mode === 'cinematic' && effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD;
     const highSpeedCurvatureBoost =
-      effectiveOrbitSpeedBoost >= 5
-        ? (opts.frameParams.mode === 'cinematic' ? 0.72 : 0.84)
-        : effectiveOrbitSpeedBoost >= 3
+      effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD
+        ? (opts.frameParams.mode === 'cinematic' ? 0.58 : 0.62)
+        : effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD
           ? (opts.frameParams.mode === 'cinematic' ? 0.68 : 0.82)
           : trailParams.trailCurvature;
     const highSpeedSunWeightBoost =
-      effectiveOrbitSpeedBoost >= 5
-        ? (opts.frameParams.mode === 'cinematic' ? 0.14 : 0.2)
-        : effectiveOrbitSpeedBoost >= 3
+      effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD
+        ? (opts.frameParams.mode === 'cinematic' ? 0.1 : 0.12)
+        : effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD
           ? (opts.frameParams.mode === 'cinematic' ? 0.12 : 0.18)
           : trailParams.trailSunWeight;
     const planetParams = {
@@ -275,8 +292,8 @@ export function registerSimulationTick(opts: {
     };
     const galacticMStreakEnabled =
       opts.frameParams.mode === 'galactic' &&
-      effectiveOrbitSpeedBoost >= 0.35 &&
-      effectiveOrbitSpeedBoost < 1;
+      effectiveOrbitSpeedBoost >= 0.5 &&
+      effectiveOrbitSpeedBoost < H_SPEED_THRESHOLD;
 
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
     opts.planets.forEach((planet, name) => {
@@ -300,7 +317,8 @@ export function registerSimulationTick(opts: {
           effectiveOrbitVisibilityBoost *
           spinOrbitBoost *
           PLANET_ROTATION_SCALE *
-          effectiveRotationSpeedBoost
+          effectiveRotationSpeedBoost *
+          galacticSpinDamping
       });
       let rawPos = planet.root.position.clone();
       if (opts.frameParams.mode === 'galactic' && name === 'Jupiter') {
@@ -562,7 +580,8 @@ export function registerSimulationTick(opts: {
               effectiveOrbitVisibilityBoost *
               spinOrbitBoost *
               PLANET_ROTATION_SCALE *
-              effectiveRotationSpeedBoost
+              effectiveRotationSpeedBoost *
+              galacticSpinDamping
             )
       });
       charonBody.updateAtTime(visualEpochMs, sunRenderRaw, {
@@ -661,10 +680,10 @@ export function registerSimulationTick(opts: {
         let maxSubSteps = trailProfile.maxSubSteps;
         let thresholdScale = 1;
         if (opts.frameParams.mode === 'galactic') {
-          if (effectiveOrbitSpeedBoost >= 5) {
-            maxSubSteps = Math.min(maxSubSteps, 4);
-            thresholdScale = 2.1;
-          } else if (effectiveOrbitSpeedBoost >= 3) {
+          if (effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
+            maxSubSteps = Math.min(maxSubSteps, 8);
+            thresholdScale = 1.3;
+          } else if (effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD) {
             maxSubSteps = Math.min(maxSubSteps, 6);
             thresholdScale = 1.6;
           }
@@ -710,12 +729,14 @@ export function registerSimulationTick(opts: {
         }
         const isClassicHighSpeedInner =
           isClassicHighSpeed && INNER_PLANET_NAMES.has(name);
+        const forceImmediateForUltra =
+          opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD;
         const forceImmediateForBinary = isBinaryBody && effectiveOrbitSpeedBoost >= 1;
         planet.pushTrailPoint(
           rawPos,
           sunRenderRaw,
           effectiveOrbitSpeedBoost,
-          isClassicHighSpeedInner || inModeWarmupWindow || forceImmediateForBinary,
+          isClassicHighSpeedInner || inModeWarmupWindow || forceImmediateForBinary || forceImmediateForUltra,
         );
         prevPlanetTrailRawPositions.set(name, rawPos.clone());
       }

@@ -20,47 +20,35 @@ export function createHudOverlay(opts: {
   document.head.appendChild(style);
 
   const panel = document.createElement('div');
-  panel.style.position = 'fixed';
-  panel.style.right = '12px';
-  panel.style.top = '10px';
-  panel.style.zIndex = '40';
-  panel.style.display = 'block';
-  panel.style.gap = '0';
-  panel.style.minWidth = '0';
-  panel.style.padding = '0';
-  panel.style.borderRadius = '0';
-  panel.style.border = 'none';
-  panel.style.background = 'transparent';
-  panel.style.backdropFilter = 'none';
-
-  const rendererLine = document.createElement('div');
-  rendererLine.style.color = '#9cc9ff';
-  rendererLine.style.font = '600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
-  rendererLine.style.textAlign = 'right';
-  rendererLine.textContent = 'WebGPU';
-  const frameLine = document.createElement('div');
-  frameLine.style.marginTop = '3px';
-  frameLine.style.color = 'rgba(205, 223, 255, 0.9)';
-  frameLine.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
-  frameLine.style.textAlign = 'right';
-  frameLine.textContent = 'Classic';
-
-  panel.appendChild(rendererLine);
-  panel.appendChild(frameLine);
-  opts.root.appendChild(panel);
+  panel.style.display = 'none';
 
   const fpsBadge = document.createElement('div');
   fpsBadge.style.position = 'fixed';
-  fpsBadge.style.left = '50%';
-  fpsBadge.style.bottom = '12px';
-  fpsBadge.style.transform = 'translateX(-50%)';
+  fpsBadge.style.right = '12px';
+  fpsBadge.style.top = '10px';
+  fpsBadge.style.transform = 'none';
   fpsBadge.style.zIndex = '40';
   fpsBadge.style.color = 'rgba(225, 236, 255, 0.95)';
   fpsBadge.style.font = '700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  fpsBadge.style.textAlign = 'right';
   fpsBadge.style.userSelect = 'none';
   fpsBadge.style.pointerEvents = 'none';
-  fpsBadge.textContent = 'FPS 0';
+  fpsBadge.textContent = '0';
   opts.root.appendChild(fpsBadge);
+
+  const simClockBadge = document.createElement('div');
+  simClockBadge.style.position = 'fixed';
+  simClockBadge.style.left = '50%';
+  simClockBadge.style.bottom = '30px';
+  simClockBadge.style.transform = 'translateX(-50%)';
+  simClockBadge.style.zIndex = '40';
+  simClockBadge.style.color = 'rgba(208, 226, 255, 0.94)';
+  simClockBadge.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  simClockBadge.style.userSelect = 'none';
+  simClockBadge.style.pointerEvents = 'none';
+  simClockBadge.style.textAlign = 'center';
+  simClockBadge.textContent = '';
+  opts.root.appendChild(simClockBadge);
 
   const bottomStack = document.createElement('div');
   bottomStack.style.position = 'fixed';
@@ -177,15 +165,13 @@ export function createHudOverlay(opts: {
   return {
     setFrame(mode: 'cinematic' | 'galactic') {
       const isGalactic = mode === 'galactic';
-      frameLine.textContent = isGalactic ? 'Galactic' : 'Classic';
       modeBtn.textContent = isGalactic ? 'G' : 'C';
       modeBtn.style.borderColor = isGalactic ? 'rgba(125, 233, 188, 0.7)' : 'rgba(255, 187, 114, 0.65)';
       modeBtn.style.background = isGalactic ? 'rgba(12, 82, 58, 0.84)' : 'rgba(87, 44, 17, 0.84)';
       modeBtn.style.color = isGalactic ? '#c7ffe7' : '#ffd9b5';
     },
     setRenderer(kind: string) {
-      const k = kind.toLowerCase();
-      rendererLine.textContent = k === 'webgl' ? 'WebGL' : 'WebGPU';
+      void kind;
     },
     setSpeed(preset: SpeedPreset) {
       const symbol = preset.symbol ?? 'L';
@@ -220,7 +206,10 @@ export function createHudOverlay(opts: {
               : '#b7e7ff';
     },
     setFps(value: number) {
-      fpsBadge.textContent = `FPS ${Math.max(0, Math.floor(value || 0))}`;
+      fpsBadge.textContent = `${Math.max(0, Math.floor(value || 0))}`;
+    },
+    setSimClock(text: string) {
+      simClockBadge.textContent = text;
     },
     setDemoCounter(value: number | null) {
       void value;
@@ -229,7 +218,7 @@ export function createHudOverlay(opts: {
       void text;
     },
     setUiVisible(visible: boolean) {
-      panel.style.display = visible ? 'block' : 'none';
+      panel.style.display = 'none';
       if (visible) {
         bottomStack.style.display = 'grid';
         speedRow.style.display = 'flex';

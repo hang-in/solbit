@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ORBITAL_DATA } from "@solbit/shared";
 import { Engine } from "../core/Engine.js";
 import {
   CINEMATIC_DEFAULTS,
@@ -113,6 +114,13 @@ const __bgPrevSunNdc = new THREE.Vector3();
 const __bgCurrSunNdc = new THREE.Vector3();
 let __bgHasPrevNdc = false;
 let __bgSeeded = false;
+const EARTH_YEAR_DAYS = Math.max(
+  1e-6,
+  Number(ORBITAL_DATA.Earth?.period ?? 365.256 * 86400) / 86400,
+);
+const L_REFERENCE_ORBIT_BOOST = 0.125;
+let earthCounterDays = 0;
+let earthCounterLastPerfMs = performance.now();
 engine.onTick(() => {
   const warpBoost =
     frameParams.mode === 'galactic' && timeParams.orbitSpeedBoost >= 1
@@ -246,9 +254,7 @@ let hud: any = null;
 
 const initialSpeedPresetIndex = Math.max(
   0,
-  SPEED_PRESETS.findIndex(
-    (p) => Math.abs(p.value - CINEMATIC_DEFAULTS.orbitSpeedBoost) < 1e-6,
-  ),
+  SPEED_PRESETS.findIndex((p) => p.symbol === "M"),
 );
 const initialClampedSpeedPresetIndex =
   initialSpeedPresetIndex < 0 ? 0 : initialSpeedPresetIndex;
@@ -379,6 +385,44 @@ const firstPersonLandingState = {
   autoYawRateRadPerSec: 0.006,
 };
 const mainCanvas = engine.getRenderer().domElement as HTMLCanvasElement;
+const hoverPlanetLabel = document.createElement('div');
+hoverPlanetLabel.style.position = 'fixed';
+hoverPlanetLabel.style.left = '0px';
+hoverPlanetLabel.style.top = '0px';
+hoverPlanetLabel.style.transform = 'translate(-50%, -120%)';
+hoverPlanetLabel.style.zIndex = '42';
+hoverPlanetLabel.style.padding = '6px 10px';
+hoverPlanetLabel.style.borderRadius = '8px';
+hoverPlanetLabel.style.border = 'none';
+hoverPlanetLabel.style.background = 'rgba(12, 24, 40, 0.72)';
+hoverPlanetLabel.style.color = 'rgba(224, 239, 255, 0.96)';
+hoverPlanetLabel.style.font = '700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+hoverPlanetLabel.style.letterSpacing = '0.04em';
+hoverPlanetLabel.style.pointerEvents = 'none';
+hoverPlanetLabel.style.opacity = '0';
+hoverPlanetLabel.style.transition = 'opacity 260ms ease';
+hoverPlanetLabel.textContent = '';
+app.appendChild(hoverPlanetLabel);
+let hoverPlanetLabelHideTimer: number | null = null;
+function showHoverPlanetLabel(name: string, worldPoint?: any) {
+  hoverPlanetLabel.textContent = name;
+  if (worldPoint?.clone && engine?.getCamera) {
+    const cam = engine.getCamera();
+    const p = worldPoint.clone().project(cam);
+    const x = (p.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-p.y * 0.5 + 0.5) * window.innerHeight;
+    const clampedX = Math.max(10, Math.min(window.innerWidth - 10, x));
+    const clampedY = Math.max(10, Math.min(window.innerHeight - 10, y));
+    hoverPlanetLabel.style.left = `${clampedX}px`;
+    hoverPlanetLabel.style.top = `${clampedY}px`;
+  }
+  hoverPlanetLabel.style.opacity = '1';
+  if (hoverPlanetLabelHideTimer !== null) window.clearTimeout(hoverPlanetLabelHideTimer);
+  hoverPlanetLabelHideTimer = window.setTimeout(() => {
+    hoverPlanetLabel.style.opacity = '0';
+    hoverPlanetLabelHideTimer = null;
+  }, 2000);
+}
 const LANDING_MODE_ORBIT_SPEED_BOOST = 0.005;
 const LANDING_MODE_ROTATION_SPEED_BOOST = 0.0015;
 const LANDING_MODE_FOV = 80;
@@ -1001,6 +1045,32 @@ hud = createHud({
 });
 engine.onTick(() => {
   hud?.setFps?.(Math.max(0, Math.floor(Number(state.fps) || 0)));
+  const now = performance.now();
+  const dtSec = Math.max(0, Math.min(1, (now - earthCounterLastPerfMs) / 1000));
+  earthCounterLastPerfMs = now;
+  const yearsPerMinute = Math.max(0, timeParams.orbitSpeedBoost / L_REFERENCE_ORBIT_BOOST);
+  const daysPerSec = (yearsPerMinute * EARTH_YEAR_DAYS) / 60;
+  earthCounterDays += dtSec * daysPerSec;
+  const nextUpdate = (engine as any).__simClockNextUpdateMs ?? 0;
+  if (now < nextUpdate) return;
+  (engine as any).__simClockNextUpdateMs = now + 240;
+  const syncedMs = Number(state.syncedTime || Date.now());
+  const simLocal = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(syncedMs));
+  const elapsedDays = Math.max(0, earthCounterDays);
+  const dayCycle = 365;
+  const elapsedYears = Math.floor(elapsedDays / dayCycle);
+  const dayOfYear = (Math.floor(elapsedDays) % dayCycle) + 1;
+  const dayText = `${dayOfYear}d`;
+  const yearText = `+${elapsedYears}y`;
+  hud?.setSimClock?.(`${simLocal} | Earth ${dayText} ${yearText}`);
 });
 
 createInput({
@@ -1008,6 +1078,7 @@ createInput({
   sun,
   planets: () => planets,
   onPick: (hit) => {
+    if (isMobileViewport() && hit?.type === "planet") return;
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
     if (frameParams.mode === "galactic") return;
     if (!hit) return;
@@ -1036,6 +1107,7 @@ createInput({
     }
   },
   onDoublePick: (hit) => {
+    if (isMobileViewport() && hit?.type === "planet") return;
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
     if (!hit || hit.type !== "planet" || !hit.name) return;
     if (!isLandingSupportedBody(hit.name)) return;
@@ -1044,6 +1116,11 @@ createInput({
       lookAtSun: true,
       transitionMs: 1700,
     });
+  },
+  onHover: (hit) => {
+    if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
+    if (!hit || hit.type !== 'planet' || !hit.name) return;
+    showHoverPlanetLabel(hit.name, hit.point);
   },
   onWheel: (ev) => {
     if (!firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
