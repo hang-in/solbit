@@ -115,6 +115,7 @@ export function registerSimulationTick(opts: {
   let lastFocusSampleLogMs = -1e9;
   const focusCameraEnabled = false;
   let lastPlanetLightLogMs = -1e9;
+  let prevPlutoBarycenterRaw: any = null;
 
   const planetRawPositions = new Map<string, any>();
   const prevPlanetTrailRawPositions = new Map<string, any>();
@@ -194,6 +195,7 @@ export function registerSimulationTick(opts: {
       // Hard clear immediately when mode value changes, independent of UI path.
       opts.sun.resetTrail?.();
       opts.planets.forEach((planet) => planet.resetTrail?.());
+      prevPlutoBarycenterRaw = null;
     }
     if (focusCameraEnabled) opts.cameraController.tickFocusGrace(dt);
     const targetSyncedTime = opts.sync.getSyncedTime();
@@ -612,15 +614,37 @@ export function registerSimulationTick(opts: {
         jupiterSatelliteRatio;
       const phase = (visualEpochMs * 0.001) * phaseRate + phaseOffset;
       const tiltRad = Number(binaryMeta?.planeTiltRad ?? 0);
-      const binaryAxis = new THREE.Vector3(Math.cos(phase), 0, Math.sin(phase));
+      // Build binary axis in Pluto's local heliocentric orbital frame.
+      // Use radial-normal basis so companion motion shows clear up/down helix
+      // while Pluto advances along its heliocentric orbit.
+      const radialDir = barycenterRaw.clone().sub(sunRenderRaw);
+      if (radialDir.lengthSq() < 1e-10) radialDir.set(1, 0, 0);
+      else radialDir.normalize();
+
+      const tangentDir = (() => {
+        if (prevPlutoBarycenterRaw) {
+          const d = barycenterRaw.clone().sub(prevPlutoBarycenterRaw);
+          if (d.lengthSq() > 1e-10) return d.normalize();
+        }
+        const fallback = new THREE.Vector3(0, 1, 0).cross(radialDir);
+        if (fallback.lengthSq() > 1e-10) return fallback.normalize();
+        return new THREE.Vector3(0, 0, 1);
+      })();
+      // Keep tangent orthogonal to radial (numerical drift guard).
+      tangentDir.addScaledVector(radialDir, -tangentDir.dot(radialDir));
+      if (tangentDir.lengthSq() < 1e-10) tangentDir.set(0, 0, 1);
+      else tangentDir.normalize();
+
+      const orbitNormal = tangentDir.clone().cross(radialDir).normalize();
+      const binaryAxis = radialDir
+        .clone()
+        .multiplyScalar(Math.cos(phase))
+        .add(orbitNormal.multiplyScalar(Math.sin(phase)));
       if (Math.abs(tiltRad) > 1e-6) {
-        binaryAxis.applyAxisAngle(new THREE.Vector3(1, 0, 0), tiltRad);
+        binaryAxis.applyAxisAngle(radialDir, tiltRad);
       }
-      if (binaryAxis.lengthSq() < 1e-10) {
-        binaryAxis.set(1, 0, 0);
-      } else {
-        binaryAxis.normalize();
-      }
+      if (binaryAxis.lengthSq() < 1e-10) binaryAxis.set(1, 0, 0);
+      else binaryAxis.normalize();
 
       const plutoRaw = barycenterRaw.clone().add(binaryAxis.clone().multiplyScalar(-primaryRadius));
       const charonRaw = barycenterRaw.clone().add(binaryAxis.clone().multiplyScalar(secondaryRadius));
@@ -642,6 +666,9 @@ export function registerSimulationTick(opts: {
       if (barycenterHelper?.position?.copy) {
         barycenterHelper.position.copy(barycenterRaw);
       }
+      prevPlutoBarycenterRaw = barycenterRaw.clone();
+    } else {
+      prevPlutoBarycenterRaw = null;
     }
 
     const focusBodyName = 'Sun';

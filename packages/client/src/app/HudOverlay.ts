@@ -38,16 +38,36 @@ export function createHudOverlay(opts: {
 
   const simClockBadge = document.createElement('div');
   simClockBadge.style.position = 'fixed';
-  simClockBadge.style.left = '50%';
-  simClockBadge.style.bottom = '30px';
-  simClockBadge.style.transform = 'translateX(-50%)';
   simClockBadge.style.zIndex = '40';
   simClockBadge.style.color = 'rgba(208, 226, 255, 0.94)';
   simClockBadge.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
   simClockBadge.style.userSelect = 'none';
   simClockBadge.style.pointerEvents = 'none';
-  simClockBadge.style.textAlign = 'center';
   simClockBadge.textContent = '';
+  const applySimClockLayout = () => {
+    const mobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
+    if (mobile) {
+      simClockBadge.style.left = '10px';
+      simClockBadge.style.top = '10px';
+      simClockBadge.style.bottom = 'auto';
+      simClockBadge.style.right = 'auto';
+      simClockBadge.style.transform = 'none';
+      simClockBadge.style.textAlign = 'left';
+      simClockBadge.style.font = '600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+      return;
+    }
+    simClockBadge.style.left = '50%';
+    simClockBadge.style.bottom = '30px';
+    simClockBadge.style.top = 'auto';
+    simClockBadge.style.right = 'auto';
+    simClockBadge.style.transform = 'translateX(-50%)';
+    simClockBadge.style.textAlign = 'center';
+    simClockBadge.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  };
+  applySimClockLayout();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', applySimClockLayout);
+  }
   opts.root.appendChild(simClockBadge);
 
   const bottomStack = document.createElement('div');

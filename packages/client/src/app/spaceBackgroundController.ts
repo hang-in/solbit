@@ -80,7 +80,7 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-function createCanvasBackground() {
+function createCanvasBackground(isMobile = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 2048;
   canvas.height = 1024;
@@ -218,11 +218,14 @@ function createCanvasBackground() {
       const starThresholdFactor = THREE.MathUtils.clamp((1.0 - params.starsThreshold) / 0.2, 0.05, 1.0);
       const starStrength = THREE.MathUtils.clamp(params.starsIntensity, 0, 5);
       const twinkleSpeed = THREE.MathUtils.clamp(params.starTwinkleSpeed, 0.0, 6.0);
+      const twinkleBase = isMobile ? 0.82 : 0.55;
+      const twinkleAmp = isMobile ? 0.18 : 0.45;
+      const twinkleAlphaScale = isMobile ? 0.52 : 1.0;
       const backCount = THREE.MathUtils.clamp(Math.floor(params.starsBackCount), 0, starsWhiteFar.length);
       for (let i = 0; i < backCount; i += 1) {
         const s = starsWhiteFar[i]!;
-        const twinkle = 0.55 + 0.45 * Math.sin(timeSec * (twinkleSpeed * 0.65) + s.phase);
-        const alpha = (0.04 + s.strength * 0.22) * twinkle * starStrength * starThresholdFactor;
+        const twinkle = twinkleBase + twinkleAmp * Math.sin(timeSec * (twinkleSpeed * 0.65) + s.phase);
+        const alpha = (0.04 + s.strength * 0.22) * twinkle * starStrength * starThresholdFactor * twinkleAlphaScale;
         if (alpha < 0.01) continue;
         const u = (((s.u0 + flow.starsU * 0.92) % 1) + 1) % 1;
         const v = THREE.MathUtils.clamp(s.v0 + flow.starsV * 0.9, 0, 1);
@@ -246,6 +249,9 @@ function createCanvasBackground() {
       const starThresholdFactor = THREE.MathUtils.clamp((1.0 - params.starsThreshold) / 0.2, 0.05, 1.0);
       const starStrength = THREE.MathUtils.clamp(params.starsIntensity, 0, 5);
       const twinkleSpeed = THREE.MathUtils.clamp(params.starTwinkleSpeed, 0.0, 6.0);
+      const twinkleBase = isMobile ? 0.8 : 0.45;
+      const twinkleAmp = isMobile ? 0.2 : 0.55;
+      const twinkleAlphaScale = isMobile ? 0.5 : 1.0;
       const starSizeMin = THREE.MathUtils.clamp(Math.min(params.starSizeMin, params.starSizeMax), 0.02, 2.0);
       const starSizeMax = THREE.MathUtils.clamp(Math.max(params.starSizeMin, params.starSizeMax), 0.02, 2.5);
       const cool = new THREE.Color(params.starColorCool as any);
@@ -255,8 +261,8 @@ function createCanvasBackground() {
       const frontCount = THREE.MathUtils.clamp(Math.floor(params.starsFrontCount), 0, stars.length);
       for (let i = 0; i < frontCount; i += 1) {
         const s = stars[i]!;
-        const twinkle = 0.45 + 0.55 * Math.sin(timeSec * twinkleSpeed + s.phase);
-        const alpha = (0.08 + s.strength * 0.42) * twinkle * starStrength * starThresholdFactor;
+        const twinkle = twinkleBase + twinkleAmp * Math.sin(timeSec * twinkleSpeed + s.phase);
+        const alpha = (0.08 + s.strength * 0.42) * twinkle * starStrength * starThresholdFactor * twinkleAlphaScale;
         if (alpha < 0.02) continue;
         const t = s.sizeNorm;
         const c = t < 0.5
@@ -310,13 +316,14 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
     state.starsEnabled = true;
     state.starsFrontEnabled = true;
     state.starsBackEnabled = false;
-    state.starsFrontCount = Math.max(800, state.starsFrontCount);
-    state.starsIntensity = Math.max(2.8, state.starsIntensity);
-    state.starsThreshold = Math.min(0.8, state.starsThreshold);
-    state.nebulaIntensity = Math.max(1.1, state.nebulaIntensity);
+    state.starsFrontCount = Math.max(800, Math.min(1500, state.starsFrontCount));
+    state.starsIntensity = Math.min(1.6, state.starsIntensity);
+    state.starsThreshold = Math.max(0.9, state.starsThreshold);
+    state.starTwinkleSpeed = Math.min(0.6, state.starTwinkleSpeed);
+    state.nebulaIntensity = Math.min(0.7, state.nebulaIntensity);
   };
   enforceMobileVisibilityProfile();
-  const canvasBg = createCanvasBackground();
+  const canvasBg = createCanvasBackground(mobileViewport);
   scene.background = canvasBg.texture;
   const bgGeo = new THREE.SphereGeometry(1, 36, 24);
   const bgMat = new THREE.MeshBasicMaterial({

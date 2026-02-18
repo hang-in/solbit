@@ -265,6 +265,12 @@ export class Planet {
     const sunColor = new THREE.Color(0xffffff);
     const albedoPathByPlanet: Record<string, string> = {
       Moon: '/textures/planets/moon/albedo.jpg',
+      Phobos: '/textures/planets/phobos/albedo.jpg',
+      Deimos: '/textures/planets/deimos/albedo.jpg',
+      Io: '/textures/planets/io/albedo.jpg',
+      Europa: '/textures/planets/europa/albedo.jpg',
+      Ganymede: '/textures/planets/ganymede/albedo.jpg',
+      Callisto: '/textures/planets/callisto/albedo.jpg',
       Charon: '/textures/planets/charon/albedo.jpg',
       Pluto: '/textures/planets/pluto/albedo.jpg',
       Mercury: '/textures/planets/mercury/albedo.jpg',
@@ -882,6 +888,12 @@ export class Planet {
       // "sun only bloom" mode: keep planets visible but below bloom threshold.
       const hasAlbedoTexture = (
         this.name === 'Moon' ||
+        this.name === 'Phobos' ||
+        this.name === 'Deimos' ||
+        this.name === 'Io' ||
+        this.name === 'Europa' ||
+        this.name === 'Ganymede' ||
+        this.name === 'Callisto' ||
         this.name === 'Charon' ||
         this.name === 'Pluto' ||
         this.name === 'Mercury' ||

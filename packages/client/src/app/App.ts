@@ -256,6 +256,14 @@ const initialSpeedPresetIndex = Math.max(
   0,
   SPEED_PRESETS.findIndex((p) => p.symbol === "M"),
 );
+const ulSpeedPresetIndex = Math.max(
+  0,
+  SPEED_PRESETS.findIndex((p) => p.symbol === "UL"),
+);
+const mSpeedPresetIndex = Math.max(
+  0,
+  SPEED_PRESETS.findIndex((p) => p.symbol === "M"),
+);
 const initialClampedSpeedPresetIndex =
   initialSpeedPresetIndex < 0 ? 0 : initialSpeedPresetIndex;
 
@@ -550,6 +558,7 @@ function requestFirstPersonPointerLock() {
 }
 
 function fitSolarSystem() {
+  restoreSpeedAfterFocusAutoSlow();
   const { pos, target } = getDefaultSpaceViewPose();
   engine.setFollowTarget(null);
   (engine as any).animateCameraTo(pos, target, 850);
@@ -614,7 +623,56 @@ function isLandingSupportedBody(bodyName: string) {
   return LANDING_SUPPORTED_BODIES.has(bodyName);
 }
 
+const focusAutoSlowState = {
+  active: false,
+  bodyName: "Sun" as string,
+  restoreDistance: 0,
+  restoreSpeedPresetIndex: -1,
+  restoreOrbitSpeedBoost: 0,
+  restoreRotationSpeedBoost: 1,
+  armedAtMs: 0,
+};
+
+function restoreSpeedAfterFocusAutoSlow() {
+  if (!focusAutoSlowState.active) return;
+  if (focusAutoSlowState.restoreSpeedPresetIndex >= 0) {
+    applySpeedPreset(focusAutoSlowState.restoreSpeedPresetIndex);
+  } else {
+    timeParams.orbitSpeedBoost = focusAutoSlowState.restoreOrbitSpeedBoost;
+    timeParams.rotationSpeedBoost = focusAutoSlowState.restoreRotationSpeedBoost;
+    sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
+  }
+  focusAutoSlowState.active = false;
+}
+
+function armFocusAutoSlow(bodyName: string) {
+  if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
+  if (!focusAutoSlowState.active) {
+    focusAutoSlowState.restoreSpeedPresetIndex =
+      runtimeActions?.getSpeedPresetIndex?.() ?? -1;
+    focusAutoSlowState.restoreOrbitSpeedBoost = timeParams.orbitSpeedBoost;
+    focusAutoSlowState.restoreRotationSpeedBoost = timeParams.rotationSpeedBoost;
+  }
+  focusAutoSlowState.bodyName = bodyName;
+  const focusRadius = Math.max(1e-3, getFocusBodyRenderRadius(bodyName));
+  // Restore when user zooms out far enough from the focused body.
+  focusAutoSlowState.restoreDistance = THREE.MathUtils.clamp(
+    focusRadius * 34,
+    120,
+    100000,
+  );
+  focusAutoSlowState.active = true;
+  focusAutoSlowState.armedAtMs = performance.now();
+  // Galactic mode does not allow UL preset; use M as the slow focus preset there.
+  applySpeedPreset(frameParams.mode === "galactic" ? mSpeedPresetIndex : ulSpeedPresetIndex);
+}
+
 function focusCameraOnBody(bodyName: string, durationMs = 700) {
+  if (bodyName === "Sun") {
+    restoreSpeedAfterFocusAutoSlow();
+  } else {
+    armFocusAutoSlow(bodyName);
+  }
   focusCameraOnBodyAction({
     bodyName,
     durationMs,
@@ -1091,15 +1149,7 @@ createInput({
     });
     if (hit.type === "planet") {
       setFocusBody(hit.name);
-      if (isLandingSupportedBody(hit.name)) {
-        enterFirstPersonLandingOnBodyFromView(hit.name, {
-          requestPointerLock: true,
-          lookAtSun: true,
-          transitionMs: 1700,
-        });
-      } else {
-        focusCameraOnBody(hit.name, 1100);
-      }
+      focusCameraOnBody(hit.name, 900);
     }
     if (hit.type === "sun") {
       setFocusBody("Sun");
@@ -1109,13 +1159,16 @@ createInput({
   onDoublePick: (hit) => {
     if (isMobileViewport() && hit?.type === "planet") return;
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
-    if (!hit || hit.type !== "planet" || !hit.name) return;
-    if (!isLandingSupportedBody(hit.name)) return;
-    enterFirstPersonLandingOnBodyFromView(hit.name, {
-      requestPointerLock: true,
-      lookAtSun: true,
-      transitionMs: 1700,
-    });
+    if (!hit) return;
+    if (hit.type === "planet" && hit.name) {
+      setFocusBody(hit.name);
+      focusCameraOnBody(hit.name, 750);
+      return;
+    }
+    if (hit.type === "sun") {
+      setFocusBody("Sun");
+      focusCameraOnBody("Sun", 750);
+    }
   },
   onHover: (hit) => {
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
@@ -1159,6 +1212,26 @@ startSyncAndSimulation({
 });
 
 engine.onTick((dt) => {
+  if (focusAutoSlowState.active && !firstPersonLandingState.active && !firstPersonLandingState.transitioning) {
+    const sinceArmMs = performance.now() - focusAutoSlowState.armedAtMs;
+    if (sinceArmMs < 900) {
+      // Prevent immediate restore right after click-focus starts.
+      // This guarantees visible slowdown on first click.
+      return;
+    }
+    const targetPos =
+      focusAutoSlowState.bodyName === "Sun"
+        ? sun.mesh.position.clone()
+        : planets.get(focusAutoSlowState.bodyName)?.root?.position?.clone?.();
+    if (!targetPos) {
+      restoreSpeedAfterFocusAutoSlow();
+    } else {
+      const d = camera.position.distanceTo(targetPos);
+      if (d >= focusAutoSlowState.restoreDistance) {
+        restoreSpeedAfterFocusAutoSlow();
+      }
+    }
+  }
   if (!demoState.active) return;
   const token = demoActionToken;
   const now = performance.now();

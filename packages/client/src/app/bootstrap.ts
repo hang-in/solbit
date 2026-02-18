@@ -16,7 +16,7 @@ export async function loadPlanetsAndInitScene(params: {
   getGalacticTrailLengthFactor: (orbitSpeedBoost: number) => number;
 }) {
   const PLUTO_CHARON_DISTANCE_SCALE = 2.5;
-  const PLUTO_CHARON_LOCK_MODE: 'charonOnly' | 'mutual' = 'mutual';
+  const PLUTO_CHARON_LOCK_MODE: 'charonOnly' | 'mutual' = 'charonOnly';
   const {
     engine,
     sun,
