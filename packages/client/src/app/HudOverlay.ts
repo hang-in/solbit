@@ -62,6 +62,20 @@ export function createHudOverlay(opts: {
   fpsBadge.textContent = 'FPS 0';
   opts.root.appendChild(fpsBadge);
 
+  const demoCounterBadge = document.createElement('div');
+  demoCounterBadge.style.position = 'fixed';
+  demoCounterBadge.style.left = '50%';
+  demoCounterBadge.style.top = '30px';
+  demoCounterBadge.style.transform = 'translateX(-50%)';
+  demoCounterBadge.style.zIndex = '40';
+  demoCounterBadge.style.color = 'rgba(205, 245, 225, 0.96)';
+  demoCounterBadge.style.font = '800 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  demoCounterBadge.style.userSelect = 'none';
+  demoCounterBadge.style.pointerEvents = 'none';
+  demoCounterBadge.style.display = 'none';
+  demoCounterBadge.textContent = 'DEMO 3';
+  opts.root.appendChild(demoCounterBadge);
+
   const bottomStack = document.createElement('div');
   bottomStack.style.position = 'fixed';
   bottomStack.style.right = '14px';
@@ -241,6 +255,14 @@ export function createHudOverlay(opts: {
     },
     setFps(value: number) {
       fpsBadge.textContent = `FPS ${Math.max(0, Math.floor(value || 0))}`;
+    },
+    setDemoCounter(value: number | null) {
+      if (value === null || !Number.isFinite(value)) {
+        demoCounterBadge.style.display = 'none';
+        return;
+      }
+      demoCounterBadge.style.display = 'block';
+      demoCounterBadge.textContent = `DEMO ${Math.floor(value)}`;
     },
     setUiVisible(visible: boolean) {
       panel.style.display = visible ? 'block' : 'none';

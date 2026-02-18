@@ -366,21 +366,32 @@ const demoState = {
   active: false,
   started: false,
   startMs: 0,
+  // Total ~= 19.0s: countdown(3.0) + classic(5.0) + galactic(8.0) + escape(3.0)
   delayMs: 3000,
-  phaseAms: 3000,
-  phaseBms: 3000,
-  finishMs: 1000,
+  phaseAms: 5000,
+  phaseBms: 8000,
+  finishMs: 0,
+  phaseCms: 3000,
   yawSign: -1,
   modeSwitched: false,
+  phaseCSwitched: false,
+  returnTriggered: false,
   controlsWasEnabled: true,
   sunAtStart: new THREE.Vector3(),
   startOffset: new THREE.Vector3(),
   phaseBOffsetStart: new THREE.Vector3(),
+  phaseCOffsetStart: new THREE.Vector3(),
+  phaseCLookDir: new THREE.Vector3(0, 0, -1),
+  restoreSpeedPresetIndex: -1,
+  restoreOrbitSpeedBoost: 0,
+  restoreRotationSpeedBoost: 0,
+  lastAdaptiveApplyMs: -1e9,
 };
 let landingDepthCueActive = false;
 
 function cancelDemoCameraAction() {
   demoActionToken += 1;
+  hud?.setDemoCounter?.(null);
   if (demoState.active) {
     const controls = (engine as any).getControls?.();
     if (controls) controls.enabled = demoState.controlsWasEnabled;
@@ -388,10 +399,16 @@ function cancelDemoCameraAction() {
   demoState.active = false;
   demoState.started = false;
   demoState.modeSwitched = false;
+  demoState.phaseCSwitched = false;
+  demoState.returnTriggered = false;
 }
 
 function runDemoCameraAction() {
   cancelDemoCameraAction();
+  demoState.restoreSpeedPresetIndex =
+    runtimeActions?.getSpeedPresetIndex?.() ?? -1;
+  demoState.restoreOrbitSpeedBoost = timeParams.orbitSpeedBoost;
+  demoState.restoreRotationSpeedBoost = timeParams.rotationSpeedBoost;
   const controls = (engine as any).getControls?.();
   demoState.controlsWasEnabled = controls ? Boolean(controls.enabled) : true;
   if (controls) controls.enabled = false;
@@ -399,15 +416,21 @@ function runDemoCameraAction() {
   demoState.active = true;
   demoState.started = false;
   demoState.modeSwitched = false;
+  demoState.phaseCSwitched = false;
+  demoState.returnTriggered = false;
   demoState.startMs = performance.now();
   demoState.sunAtStart.copy(sun.mesh.position);
   demoState.startOffset.copy(camera.position).sub(demoState.sunAtStart);
   demoState.phaseBOffsetStart.copy(demoState.startOffset);
+  demoState.phaseCOffsetStart.set(0, 0, 0);
+  demoState.phaseCLookDir.set(0, 0, -1);
+  demoState.lastAdaptiveApplyMs = -1e9;
   demoState.yawSign = __bgSunDelta.x >= 0 ? -1 : 1;
 
-  // Requested starting condition for demo timeline.
-  timeParams.orbitSpeedBoost = 0.5;
-  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(0.5);
+  // Start from classic with gentle speed.
+  applyDemoFrameMode("cinematic");
+  timeParams.orbitSpeedBoost = 0.45;
+  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(0.45);
   sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
 }
 
@@ -1000,6 +1023,12 @@ engine.onTick((dt) => {
   const token = demoActionToken;
   const now = performance.now();
   const elapsed = now - demoState.startMs;
+  const elapsedSec = Math.max(0, Math.floor(elapsed / 1000));
+  if (elapsedSec <= 3) {
+    hud?.setDemoCounter?.(3 - elapsedSec);
+  } else {
+    hud?.setDemoCounter?.(Math.min(13, elapsedSec - 3));
+  }
   const motionT = elapsed - demoState.delayMs;
   if (motionT < 0) return;
   if (token !== demoActionToken) return;
@@ -1009,58 +1038,150 @@ engine.onTick((dt) => {
 
   const easeInOut = (t: number) =>
     t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  const easeOut = (t: number) =>
+    t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
+  const maybeApplyAdaptiveTrailLengths = () => {
+    if (now - demoState.lastAdaptiveApplyMs < 120) return;
+    demoState.lastAdaptiveApplyMs = now;
+    applyAdaptiveTrailLengths();
+  };
 
-  // Phase A (0~3s): from landing coordinate, gently rotate around Y and approach Sun.
+  // Phase A (~5.0s): classic mode rotating zoom-out.
   const a = THREE.MathUtils.clamp(motionT / demoState.phaseAms, 0, 1);
-  const aEased = easeInOut(a);
   if (a < 1) {
-    const yaw = demoState.yawSign * THREE.MathUtils.degToRad(22) * aEased;
-    const offset = demoState.startOffset
-      .clone()
+    const aEased = easeInOut(a);
+    const yaw = demoState.yawSign * THREE.MathUtils.degToRad(26) * aEased;
+    const lift = Math.sin(aEased * Math.PI) * radius * 0.05;
+    const startLen = Math.max(1e-3, demoState.startOffset.length());
+    const targetLen = Math.max(startLen * 1.35, radius * 2.8);
+    const startDir = demoState.startOffset.clone().normalize();
+    const targetDir = new THREE.Vector3(0.82, 0.08, 0.42).normalize();
+    const dir = startDir.lerp(targetDir, aEased).normalize();
+    const len = THREE.MathUtils.lerp(startLen, targetLen, aEased);
+    const offset = dir
+      .multiplyScalar(len)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
-      .multiplyScalar(1.0 - 0.55 * aEased);
+      .add(new THREE.Vector3(0, lift, 0));
     const camPos = sunPos.clone().add(offset);
     camera.position.copy(camPos);
     camera.up.set(0, 1, 0);
     camera.lookAt(sunPos);
+    timeParams.orbitSpeedBoost = 0.45;
+    timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(0.45);
+    sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
+    maybeApplyAdaptiveTrailLengths();
     return;
   }
 
-  // At 3s: switch to galactic mode without forcing camera jump.
+  // Switch to galactic after classic intro.
   if (!demoState.modeSwitched) {
     demoState.modeSwitched = true;
     demoState.phaseBOffsetStart.copy(camera.position).sub(sunPos);
     applyDemoFrameMode("galactic");
   }
 
-  // Phase B (3~6s): move toward +X plane while zooming out and ramping speed 0.5 -> 1.0.
-  const b = THREE.MathUtils.clamp(
-    (motionT - demoState.phaseAms) / demoState.phaseBms,
-    0,
-    1,
-  );
+  // Phase B (~5.0s): galactic acceleration with dynamic trails.
+  const b = THREE.MathUtils.clamp((motionT - demoState.phaseAms) / demoState.phaseBms, 0, 1);
   const bEased = easeInOut(b);
-  const targetOffset = new THREE.Vector3(1, -0.1, 0.12)
+  const targetOffsetB = new THREE.Vector3(1.0, -0.04, 0.33)
     .normalize()
-    .multiplyScalar(radius * 2.4);
-  const offset = demoState.phaseBOffsetStart
+    .multiplyScalar(radius * 3.8);
+  const arcYaw = demoState.yawSign * THREE.MathUtils.degToRad(22) * bEased;
+  const offsetB = demoState.phaseBOffsetStart
     .clone()
-    .lerp(targetOffset, bEased);
-  const camPos = sunPos.clone().add(offset);
-  camera.position.copy(camPos);
+    .lerp(targetOffsetB, bEased)
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), arcYaw)
+    .add(new THREE.Vector3(0, radius * 0.08 * Math.sin(bEased * Math.PI), 0));
+  const camPosB = sunPos.clone().add(offsetB);
+  camera.position.copy(camPosB);
   camera.up.set(0, 1, 0);
   camera.lookAt(sunPos);
 
-  const orbitBoost = THREE.MathUtils.lerp(0.5, 1.0, bEased);
-  timeParams.orbitSpeedBoost = orbitBoost;
-  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(orbitBoost);
+  const orbitBoostB = THREE.MathUtils.lerp(0.6, 1.95, bEased);
+  timeParams.orbitSpeedBoost = orbitBoostB;
+  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(orbitBoostB);
   sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
-  applyAdaptiveTrailLengths();
+  maybeApplyAdaptiveTrailLengths();
 
-  // Finish near 7s total action time.
-  if (motionT >= demoState.phaseAms + demoState.phaseBms + demoState.finishMs) {
+  const phaseCStartT = demoState.phaseAms + demoState.phaseBms;
+  if (motionT >= phaseCStartT) {
+    if (!demoState.phaseCSwitched) {
+      demoState.phaseCSwitched = true;
+      demoState.phaseCOffsetStart.copy(camera.position).sub(sunPos);
+      camera.getWorldDirection(demoState.phaseCLookDir);
+      if (demoState.phaseCLookDir.lengthSq() < 1e-8) {
+        demoState.phaseCLookDir.set(0, 0, -1);
+      } else {
+        demoState.phaseCLookDir.normalize();
+      }
+    }
+    const e = THREE.MathUtils.clamp(
+      (motionT - phaseCStartT) / demoState.phaseCms,
+      0,
+      1,
+    );
+    const eEased = easeOut(e);
+    const accel = eEased * eEased;
+    const escapeDir = demoState.phaseCLookDir.clone().normalize();
+    const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), escapeDir).normalize();
+    const advance = radius * (0.3 * eEased + 6.2 * accel);
+    const camPosEscape = sunPos
+      .clone()
+      .add(demoState.phaseCOffsetStart)
+      .add(escapeDir.multiplyScalar(advance));
+    camera.position.copy(camPosEscape);
+    camera.up.set(0, 1, 0);
+    const lookTargetEscape = camPosEscape
+      .clone()
+      .add(demoState.phaseCLookDir.clone().multiplyScalar(radius * 3.6))
+      .add(side.multiplyScalar(demoState.yawSign * radius * 1.2))
+      .add(new THREE.Vector3(0, -radius * 0.09, 0));
+    camera.lookAt(lookTargetEscape);
+
+    const escapeBoost = THREE.MathUtils.lerp(1.95, 3.1, accel);
+    timeParams.orbitSpeedBoost = escapeBoost;
+    timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(escapeBoost);
+    sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
+    maybeApplyAdaptiveTrailLengths();
+
+    const sunNdc = sunPos.clone().project(camera);
+    const sunOut =
+      !Number.isFinite(sunNdc.x) ||
+      !Number.isFinite(sunNdc.y) ||
+      sunNdc.z < -1.0 ||
+      sunNdc.z > 1.0 ||
+      Math.abs(sunNdc.x) > 1.08 ||
+      Math.abs(sunNdc.y) > 1.08;
+    if (!demoState.returnTriggered && (sunOut || e >= 0.999)) {
+      demoState.returnTriggered = true;
+      demoState.active = false;
+      demoState.started = false;
+      hud?.setDemoCounter?.(null);
+      const controls = (engine as any).getControls?.();
+      if (controls) controls.enabled = demoState.controlsWasEnabled;
+      applyDemoFrameMode("cinematic");
+      if (demoState.restoreSpeedPresetIndex >= 0) {
+        applySpeedPreset(demoState.restoreSpeedPresetIndex);
+      } else {
+        timeParams.orbitSpeedBoost = demoState.restoreOrbitSpeedBoost;
+        timeParams.rotationSpeedBoost = demoState.restoreRotationSpeedBoost;
+        sun.setRotationMultiplier(
+          BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost,
+        );
+      }
+      window.setTimeout(() => {
+        if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
+        goToDefaultSpaceView(1700);
+      }, 180);
+      return;
+    }
+    return;
+  }
+
+  if (motionT >= phaseCStartT + demoState.phaseCms) {
     demoState.active = false;
     demoState.started = false;
+    hud?.setDemoCounter?.(null);
     const controls = (engine as any).getControls?.();
     if (controls) controls.enabled = demoState.controlsWasEnabled;
   }
