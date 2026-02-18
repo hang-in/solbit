@@ -85,6 +85,7 @@ download "https://space.jpl.nasa.gov/tmaps/pix/mer0muu2.jpg" "$BASE_DIR/mercury/
 download "https://space.jpl.nasa.gov/tmaps/pix/ven0aaa2.jpg" "$BASE_DIR/venus/albedo.jpg"
 download "https://space.jpl.nasa.gov/tmaps/pix/jup0vss1.jpg" "$BASE_DIR/jupiter/albedo.jpg"
 download "https://space.jpl.nasa.gov/tmaps/pix/sat0fds1.jpg" "$BASE_DIR/saturn/albedo.jpg"
+download "https://www.solarsystemscope.com/textures/download/2k_saturn_ring_alpha.png" "$BASE_DIR/saturn/rings_alpha.png"
 download "https://space.jpl.nasa.gov/tmaps/pix/ura0fss1.jpg" "$BASE_DIR/uranus/albedo.jpg"
 download "https://space.jpl.nasa.gov/tmaps/pix/nep0fds1.jpg" "$BASE_DIR/neptune/albedo.jpg"
 download "https://space.jpl.nasa.gov/tmaps/pix/plu0rss1.jpg" "$BASE_DIR/pluto/albedo.jpg"

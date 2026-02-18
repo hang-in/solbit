@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 const RING_SEGMENTS = 512;
+const RING_PROFILE_TEXTURE_URL = '/textures/planets/saturn/rings_alpha.png';
 
 function createBandTexture() {
   const width = 512;
@@ -61,6 +62,7 @@ export class SaturnRings {
   private outerRadius: number;
   private planetRadius: number;
   private sunLocal = new THREE.Vector3(1, 0.2, 0.1);
+  private sunDistanceLocal = 1e6;
   private cameraLocal = new THREE.Vector3(0, 0, 10);
 
   // WebGPU fallback: dynamic vertex lighting state
@@ -71,13 +73,15 @@ export class SaturnRings {
   private fallbackLastUpdateSec = -999;
   private tmpPoint = new THREE.Vector3();
   private tmpView = new THREE.Vector3();
+  private textureLoader: any = null;
+  private ringProfileAlphaLut: Float32Array | null = null;
 
   constructor(planetRadius: number) {
     this.planetRadius = planetRadius;
-    this.innerRadius = planetRadius * 1.28;
+    this.innerRadius = planetRadius * 1.12;
     this.outerRadius = planetRadius * 2.10;
 
-    const geom = new THREE.RingGeometry(this.innerRadius, this.outerRadius, RING_SEGMENTS, 1);
+    const geom = new THREE.RingGeometry(this.innerRadius, this.outerRadius, RING_SEGMENTS, 12);
     geom.rotateX(-Math.PI / 2);
     this.material = this.createMaterial();
     this.mesh = new THREE.Mesh(geom, this.material);
@@ -88,14 +92,15 @@ export class SaturnRings {
     this.root.add(this.mesh);
 
     if (!this.shaderMode) this.initWebGpuFallbackVertexColors();
+    this.tryApplyImageRingTexture();
   }
 
   updateRadius(planetRadius: number) {
     this.planetRadius = planetRadius;
-    this.innerRadius = planetRadius * 1.28;
+    this.innerRadius = planetRadius * 1.12;
     this.outerRadius = planetRadius * 2.10;
     this.mesh.geometry.dispose();
-    const geom = new THREE.RingGeometry(this.innerRadius, this.outerRadius, RING_SEGMENTS, 1);
+    const geom = new THREE.RingGeometry(this.innerRadius, this.outerRadius, RING_SEGMENTS, 12);
     geom.rotateX(-Math.PI / 2);
     this.mesh.geometry = geom;
 
@@ -129,9 +134,14 @@ export class SaturnRings {
   setSunWorldPosition(sunWorld: any) {
     if (!sunWorld) return;
     const local = this.mesh.worldToLocal(sunWorld.clone());
-    if (local.lengthSq() > 1e-12) this.sunLocal.copy(local.normalize());
+    const dist = local.length();
+    if (dist > 1e-12) {
+      this.sunDistanceLocal = dist;
+      this.sunLocal.copy(local.multiplyScalar(1 / dist));
+    }
     if (this.shaderMode && this.shaderUniforms) {
       this.shaderUniforms.uSunDirLocal.value.copy(this.sunLocal);
+      this.shaderUniforms.uSunDistanceLocal.value = this.sunDistanceLocal;
     } else {
       this.fallbackDirty = true;
     }
@@ -164,11 +174,12 @@ export class SaturnRings {
       uRingInner: { value: this.innerRadius },
       uRingOuter: { value: this.outerRadius },
       uSunDirLocal: { value: this.sunLocal.clone().normalize() },
+      uSunDistanceLocal: { value: this.sunDistanceLocal },
       uCameraPosLocal: { value: this.cameraLocal.clone() },
       uBandTex: { value: createBandTexture() },
       uBackscatterPower: { value: 2.2 },
       uBackscatterIntensity: { value: 0.65 },
-      uShadowStrength: { value: 0.995 }
+      uShadowStrength: { value: 1.0 }
     };
     this.shaderMode = true;
     this.shaderUniforms = uniforms;
@@ -197,6 +208,7 @@ export class SaturnRings {
         uniform float uRingInner;
         uniform float uRingOuter;
         uniform vec3 uSunDirLocal;
+        uniform float uSunDistanceLocal;
         uniform vec3 uCameraPosLocal;
         uniform sampler2D uBandTex;
         uniform float uBackscatterPower;
@@ -228,13 +240,32 @@ export class SaturnRings {
           if (h < 0.0) return 1.0;
           float t = -b - sqrt(h);
           if (t > 0.0) {
-            // Soft penumbra using impact distance to the ray axis.
+            // Dynamic penumbra width: closer sun => wider penumbra.
             float impact = sqrt(max(0.0, dot(ro, ro) - b * b));
-            float soft = 0.08 * r;
+            float dist = max(1.0, uSunDistanceLocal);
+            float radiusRef = max(1e-3, uPlanetRadius);
+            float normalizedDist = dist / radiusRef;
+            float distFactor = clamp(58.0 / normalizedDist, 0.35, 5.0);
+            float soft = clamp(r * (0.03 + 0.085 * distFactor), r * 0.015, r * 0.26);
             float shade = 1.0 - smoothstep(r - soft, r, impact);
             return 1.0 - uShadowStrength * shade;
           }
           return 1.0;
+        }
+
+        float profileAlphaFromBand(vec4 band, float r01) {
+          float a = pow(clamp((band.a - 0.015) * 1.3, 0.0, 1.0), 0.86);
+          a = clamp(a + 0.22 * (1.0 - smoothstep(0.18, 0.42, r01)), 0.0, 1.0);
+          return a;
+        }
+
+        float sampleProfileAlphaAt(vec2 localXZ, float ringInner, float ringOuter) {
+          float radius = length(localXZ);
+          float ringWidth = max(1e-6, ringOuter - ringInner);
+          float r01 = (radius - ringInner) / ringWidth;
+          if (r01 <= 0.0 || r01 >= 1.0) return 0.0;
+          vec4 b = texture2D(uBandTex, vec2(clamp(r01, 0.0, 1.0), 0.5));
+          return profileAlphaFromBand(b, r01);
         }
 
         void main() {
@@ -245,11 +276,16 @@ export class SaturnRings {
           float r01 = (radius - uRingInner) / max(1e-6, (uRingOuter - uRingInner));
           float theta = atan(xz.y, xz.x);
 
-          float flow = uTime * 0.42;
+          float flow = uTime * 1.05;
           float grain = noise(vec2(theta * 22.0 + flow * 1.7, r01 * 38.0 - flow));
           float swirl = sin(theta * 64.0 + flow * 6.0 + grain * 3.14) * 0.5 + 0.5;
+          float asymDetail =
+            0.94 +
+            0.06 * sin(theta * 3.0 + flow * 1.1) +
+            0.03 * sin(theta * 7.0 - flow * 0.7 + r01 * 4.0);
           float bandU = clamp(r01 + (grain - 0.5) * 0.015, 0.0, 1.0);
           vec4 band = texture2D(uBandTex, vec2(bandU, 0.5));
+          float profileAlpha = profileAlphaFromBand(band, r01);
 
           vec3 N = normalize(vLocalNormal);
           vec3 L = normalize(uSunDirLocal);
@@ -259,11 +295,41 @@ export class SaturnRings {
           float backscatter = pow(max(0.0, 1.0 - abs(dot(V, L))), uBackscatterPower) * uBackscatterIntensity;
           float lighting = 0.08 + ndotl * 0.62 + backscatter;
 
-          float shadow = sphereShadowMask(vLocalPos, L, uPlanetRadius);
-          lighting *= mix(0.5, 1.0, shadow);
+          vec2 light2D = normalize(vec2(L.x, L.z) + vec2(1e-6, 0.0));
+          vec2 perp2D = vec2(-light2D.y, light2D.x);
+          float lyAbs = max(abs(L.y), 0.08);
+          float axisAlong = dot(xz, light2D) * lyAbs;
+          float axisAcross = dot(xz, perp2D);
+          // Fan-shaped umbra/penumbra: shadow spreads wider as it propagates on anti-sun side.
+          float downstream = max(0.0, -axisAlong);
+          float fanSpreadStrength = 1.3;
+          float fanWidth = 1.0 + fanSpreadStrength * (downstream / max(1e-6, uPlanetRadius));
+          float acrossFan = axisAcross / fanWidth;
+          float alongSoft = axisAlong * 0.92;
+          float projectedFanDist = length(vec2(alongSoft, acrossFan));
+          float projectedOcc = 1.0 - smoothstep(uPlanetRadius * 0.90, uPlanetRadius * 1.12, projectedFanDist);
+          // Shadow only on anti-sun side of the ring plane.
+          float antiSunGate = 1.0 - smoothstep(-uPlanetRadius * 0.02, uPlanetRadius * 0.08, axisAlong);
+          projectedOcc *= antiSunGate;
 
-          float alpha = band.a * 1.22 * (0.68 + 0.45 * swirl);
-          vec3 color = band.rgb * lighting;
+          float shadowRay = sphereShadowMask(vLocalPos, L, uPlanetRadius);
+          float rayOcc = 1.0 - shadowRay;
+          float geomOcc = max(projectedOcc, rayOcc);
+
+          float ringWidth = max(1e-6, uRingOuter - uRingInner);
+          float stepDist = min(ringWidth * 0.18, (uPlanetRadius * 0.28) / lyAbs);
+          vec2 shadowWalkDir = -light2D;
+          float a0 = profileAlpha;
+          float a1 = sampleProfileAlphaAt(xz + shadowWalkDir * stepDist, uRingInner, uRingOuter);
+          float densityAccum = clamp((a0 + a1 * 0.85) / 1.85, 0.0, 1.0);
+          float densityOcc = smoothstep(0.14, 0.78, densityAccum);
+
+          float occ = geomOcc * densityOcc * uShadowStrength;
+          float shadowWeighted = 1.0 - occ;
+          lighting *= mix(0.08, 1.0, shadowWeighted);
+
+          float alpha = profileAlpha * 1.22 * (0.68 + 0.45 * swirl) * asymDetail * 1.2;
+          vec3 color = band.rgb * lighting * asymDetail;
 
           float innerFade = smoothstep(0.0, 0.04, r01);
           float outerFade = 1.0 - smoothstep(0.96, 1.0, r01);
@@ -284,13 +350,57 @@ export class SaturnRings {
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
-      opacity: 0.94,
+      opacity: 1.0,
       alphaTest: 0.008,
       color: new THREE.Color(0xffffff),
       vertexColors: true,
       blending: THREE.NormalBlending
     } as any);
     return mat;
+  }
+
+  private getTextureLoader() {
+    if (!this.textureLoader) this.textureLoader = new THREE.TextureLoader();
+    return this.textureLoader;
+  }
+
+  private tryApplyImageRingTexture() {
+    const loader = this.getTextureLoader();
+    loader.load(
+      RING_PROFILE_TEXTURE_URL,
+      (profileTex: any) => {
+        profileTex.wrapS = THREE.ClampToEdgeWrapping;
+        profileTex.wrapT = THREE.ClampToEdgeWrapping;
+        profileTex.minFilter = THREE.LinearMipmapLinearFilter;
+        profileTex.magFilter = THREE.LinearFilter;
+        profileTex.anisotropy = 8;
+        if ((THREE as any).SRGBColorSpace) {
+          profileTex.colorSpace = (THREE as any).SRGBColorSpace;
+        }
+        this.ringProfileAlphaLut = this.buildProfileAlphaLut(profileTex.image);
+        if (this.shaderMode && this.shaderUniforms?.uBandTex) {
+          const prev = this.shaderUniforms.uBandTex.value;
+          this.shaderUniforms.uBandTex.value = profileTex;
+          prev?.dispose?.();
+          return;
+        }
+        const radialTex = this.createWebGpuBandTextureFromProfileImage(profileTex.image);
+        const mat: any = this.material;
+        const prevMap = mat.map;
+        const prevAlphaMap = mat.alphaMap;
+        mat.map = radialTex;
+        mat.alphaMap = radialTex;
+        mat.needsUpdate = true;
+        if (prevMap && prevMap !== radialTex) prevMap.dispose?.();
+        if (prevAlphaMap && prevAlphaMap !== radialTex && prevAlphaMap !== prevMap) {
+          prevAlphaMap.dispose?.();
+        }
+      },
+      undefined,
+      () => {
+        // Keep procedural fallback when image profile is unavailable.
+      },
+    );
   }
 
   private createWebGpuBandTexture() {
@@ -383,6 +493,109 @@ export class SaturnRings {
     return tex;
   }
 
+  private createWebGpuBandTextureFromProfileImage(image: any) {
+    const size = 512;
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = Math.max(1, Number(image?.width ?? 1));
+    srcCanvas.height = Math.max(1, Number(image?.height ?? 1));
+    const srcCtx = srcCanvas.getContext('2d')!;
+    srcCtx.drawImage(image, 0, 0, srcCanvas.width, srcCanvas.height);
+    const srcData = srcCtx.getImageData(0, 0, srcCanvas.width, srcCanvas.height).data;
+    const sampleY = Math.floor(srcCanvas.height * 0.5);
+
+    const data = new Uint8ClampedArray(size * size * 4);
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const outer = size * 0.48;
+    const inner = outer * (this.innerRadius / Math.max(this.outerRadius, 1e-6));
+    const invRange = 1.0 / Math.max(1e-6, outer - inner);
+
+    for (let y = 0; y < size; y++) {
+      const dy = y - cy;
+      for (let x = 0; x < size; x++) {
+        const dx = x - cx;
+        const idx = (y * size + x) * 4;
+        const radius = Math.sqrt(dx * dx + dy * dy);
+        if (radius < inner || radius > outer) {
+          data[idx + 0] = 0;
+          data[idx + 1] = 0;
+          data[idx + 2] = 0;
+          data[idx + 3] = 0;
+          continue;
+        }
+        const t = THREE.MathUtils.clamp((radius - inner) * invRange, 0, 1);
+        const sx = Math.floor(t * (srcCanvas.width - 1));
+        const sidx = (sampleY * srcCanvas.width + sx) * 4;
+        const alphaRaw = (srcData[sidx + 3] ?? 0) / 255;
+        const alphaBoosted = Math.pow(
+          THREE.MathUtils.clamp((alphaRaw - 0.015) * 1.3, 0.0, 1.0),
+          0.86,
+        );
+        // Recover visibility of inner C-ring area that is often too faint in PNG profiles.
+        const innerComp = 0.22 * (1.0 - THREE.MathUtils.smoothstep(t, 0.18, 0.42));
+        const alphaFinal = THREE.MathUtils.clamp(alphaBoosted + innerComp, 0.0, 1.0);
+        data[idx + 0] = srcData[sidx + 0];
+        data[idx + 1] = srcData[sidx + 1];
+        data[idx + 2] = srcData[sidx + 2];
+        data[idx + 3] = Math.floor(alphaFinal * 255);
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const imageData = ctx.createImageData(size, size);
+    imageData.data.set(data);
+    ctx.putImageData(imageData, 0, 0);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = (THREE as any).SRGBColorSpace ?? tex.colorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private buildProfileAlphaLut(image: any) {
+    const width = Math.max(1, Number(image?.width ?? 1));
+    const height = Math.max(1, Number(image?.height ?? 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(image, 0, 0, width, height);
+    const data = ctx.getImageData(0, 0, width, height).data;
+    const y = Math.floor(height * 0.5);
+    const lut = new Float32Array(width);
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const a = (data[i + 3] ?? 0) / 255;
+      const t = x / Math.max(1, width - 1);
+      const boosted = Math.pow(
+        THREE.MathUtils.clamp((a - 0.015) * 1.3, 0.0, 1.0),
+        0.86,
+      );
+      const innerComp = 0.22 * (1.0 - THREE.MathUtils.smoothstep(t, 0.18, 0.42));
+      lut[x] = THREE.MathUtils.clamp(boosted + innerComp, 0.0, 1.0);
+    }
+    return lut;
+  }
+
+  private sampleProfileAlpha(r01: number) {
+    const lut = this.ringProfileAlphaLut;
+    if (!lut || lut.length === 0) return 1.0;
+    const t = THREE.MathUtils.clamp(r01, 0, 1);
+    const f = t * (lut.length - 1);
+    const i0 = Math.floor(f);
+    const i1 = Math.min(lut.length - 1, i0 + 1);
+    const a = f - i0;
+    return THREE.MathUtils.lerp(lut[i0] ?? 1.0, lut[i1] ?? 1.0, a);
+  }
+
   private initWebGpuFallbackVertexColors() {
     if (this.shaderMode || !this.mesh?.geometry) return;
     const pos = this.mesh.geometry.getAttribute('position');
@@ -407,7 +620,7 @@ export class SaturnRings {
     if (this.shaderMode) return;
     if (!this.fallbackColorAttr || !this.fallbackPositionAttr || !this.fallbackColorData) return;
 
-    const minInterval = 1 / 24;
+    const minInterval = 1 / 10;
     if (!this.fallbackDirty && seconds - this.fallbackLastUpdateSec < minInterval) return;
     this.fallbackLastUpdateSec = seconds;
     this.fallbackDirty = false;
@@ -423,7 +636,11 @@ export class SaturnRings {
 
     const backscatterPower = 2.1;
     const backscatterIntensity = 0.62;
-    const shadowStrength = 0.995;
+    const shadowStrength = 1.0;
+    const sunDist = Math.max(1.0, this.sunDistanceLocal);
+    const normalizedDist = sunDist / Math.max(1e-3, this.planetRadius);
+    const distFactor = THREE.MathUtils.clamp(58.0 / normalizedDist, 0.35, 5.0);
+    const softScale = THREE.MathUtils.clamp(0.03 + 0.085 * distFactor, 0.015, 0.26);
     const ringWidth = Math.max(1e-6, this.outerRadius - this.innerRadius);
     const invWidth = 1.0 / ringWidth;
 
@@ -435,11 +652,26 @@ export class SaturnRings {
       const t = -b - Math.sqrt(h);
       if (t > 0.0) {
         const impact = Math.sqrt(Math.max(0.0, x * x + y * y + z * z - b * b));
-        const soft = 0.08 * r;
+        const soft = THREE.MathUtils.clamp(r * softScale, r * 0.015, r * 0.26);
         const shade = 1.0 - THREE.MathUtils.smoothstep(impact, r - soft, r);
         return 1.0 - shadowStrength * shade;
       }
       return 1.0;
+    };
+
+    const sampleAlphaAhead = (
+      baseRadius01: number,
+      lightDirX: number,
+      lightDirZ: number,
+      stepR01: number,
+      mul: number,
+    ) => {
+      const offset = stepR01 * mul;
+      // Approximate projected walk along light direction in radial profile domain.
+      const sign = lightDirX * lightDirX + lightDirZ * lightDirZ > 1e-8 ? 1 : 0;
+      if (!sign) return 0;
+      const next = THREE.MathUtils.clamp(baseRadius01 + offset, 0, 1);
+      return this.sampleProfileAlpha(next);
     };
 
     for (let i = 0; i < count; i++) {
@@ -451,11 +683,16 @@ export class SaturnRings {
 
       const radius = Math.sqrt(x * x + z * z);
       const r01 = THREE.MathUtils.clamp((radius - this.innerRadius) * invWidth, 0, 1);
+      const profileAlpha = this.sampleProfileAlpha(r01);
       const theta = Math.atan2(z, x);
 
-      const flow = seconds * 0.32;
+      const flow = seconds * 0.8;
       const swirl = Math.sin(theta * 42.0 + flow * 2.8 + Math.sin(r01 * 25.0 + flow) * 1.3) * 0.5 + 0.5;
       const grain = 0.94 + 0.06 * Math.sin(theta * 18.0 + r01 * 22.0 + flow);
+      const asymDetail =
+        0.94 +
+        0.06 * Math.sin(theta * 3.0 + flow * 1.1) +
+        0.03 * Math.sin(theta * 7.0 - flow * 0.7 + r01 * 4.0);
 
       const band0 = 0.62 + 0.20 * Math.sin(r01 * 58.0 + 0.3);
       const band1 = 0.14 * Math.sin(r01 * 170.0 + 1.2);
@@ -471,15 +708,58 @@ export class SaturnRings {
       const vdotl = Math.abs(this.tmpView.x * lx + this.tmpView.y * ly + this.tmpView.z * lz);
 
       const backscatter = Math.pow(Math.max(0.0, 1.0 - vdotl), backscatterPower) * backscatterIntensity;
-      const shadow = sphereShadowMask(x, y, z, this.planetRadius);
+      const l2x = lx;
+      const l2z = lz;
+      const l2Len = Math.hypot(l2x, l2z);
+      const light2Dx = l2Len > 1e-8 ? l2x / l2Len : 1.0;
+      const light2Dz = l2Len > 1e-8 ? l2z / l2Len : 0.0;
+      const perp2Dx = -light2Dz;
+      const perp2Dz = light2Dx;
+      const lyAbs = Math.max(Math.abs(ly), 0.08);
+      const axisAlong = (x * light2Dx + z * light2Dz) * lyAbs;
+      const axisAcross = x * perp2Dx + z * perp2Dz;
+      const downstream = Math.max(0.0, -axisAlong);
+      const fanSpreadStrength = 1.3;
+      const fanWidth = 1.0 + fanSpreadStrength * (downstream / Math.max(1e-6, this.planetRadius));
+      const acrossFan = axisAcross / fanWidth;
+      const alongSoft = axisAlong * 0.92;
+      const projectedEllipseDist = Math.hypot(alongSoft, acrossFan);
+      let projectedOcc =
+        1.0 - THREE.MathUtils.smoothstep(projectedEllipseDist, this.planetRadius * 0.9, this.planetRadius * 1.12);
+      const antiSunGate =
+        1.0 -
+        THREE.MathUtils.smoothstep(axisAlong, -this.planetRadius * 0.02, this.planetRadius * 0.08);
+      projectedOcc *= antiSunGate;
+
+      const shadowRay = sphereShadowMask(x, y, z, this.planetRadius);
+      const rayOcc = 1.0 - shadowRay;
+      const geomOcc = Math.max(projectedOcc, rayOcc);
+
+      const stepR01 = Math.min(0.18, (this.planetRadius * 0.28) / Math.max(1e-6, lyAbs * ringWidth));
+      const a0 = profileAlpha;
+      const a1 = sampleAlphaAhead(r01, light2Dx, light2Dz, stepR01, 1.0);
+      const densityAccum = THREE.MathUtils.clamp((a0 + a1 * 0.85) / 1.85, 0.0, 1.0);
+      const densityOcc = THREE.MathUtils.smoothstep(densityAccum, 0.14, 0.78);
+      const occ = geomOcc * densityOcc * shadowStrength;
+      const shadowWeighted = 1.0 - occ;
       const ndotl = Math.max(Math.abs(ly), 0.0);
-      const lighting = (0.12 + ndotl * 0.56 + backscatter) * THREE.MathUtils.lerp(0.5, 1.0, shadow) * (0.90 + 0.10 * swirl);
-      const light = THREE.MathUtils.clamp(lighting * (0.72 + 0.35 * shade), 0.03, 1.28);
+      const lighting =
+        (0.12 + ndotl * 0.56 + backscatter) *
+        THREE.MathUtils.lerp(0.08, 1.0, shadowWeighted) *
+        (0.90 + 0.10 * swirl);
+      const light = THREE.MathUtils.clamp(lighting * (0.72 + 0.35 * shade) * asymDetail, 0.03, 1.28);
 
       colorArr[i4 + 0] = light;
       colorArr[i4 + 1] = light;
       colorArr[i4 + 2] = light;
-      const alphaDyn = THREE.MathUtils.clamp(0.88 + 0.12 * shadow * (0.75 + 0.25 * swirl), 0.82, 1.0);
+      const alphaDyn = THREE.MathUtils.clamp(
+        (0.88 + 0.12 * shadowWeighted * (0.75 + 0.25 * swirl)) *
+          asymDetail *
+          THREE.MathUtils.lerp(0.84, 1.06, profileAlpha) *
+          1.2,
+        0.78,
+        1.0,
+      );
       colorArr[i4 + 3] = alphaDyn;
     }
 
