@@ -48,6 +48,20 @@ declare module 'three/addons/controls/OrbitControls.js' {
   }
 }
 
+declare module 'three/addons/controls/ArcballControls.js' {
+  export class ArcballControls {
+    constructor(object: any, domElement?: HTMLElement, scene?: any);
+    enabled: boolean;
+    update(): void;
+  }
+}
+
+declare module 'three/addons/geometries/RoundedBoxGeometry.js' {
+  export class RoundedBoxGeometry {
+    constructor(width?: number, height?: number, depth?: number, segments?: number, radius?: number);
+  }
+}
+
 declare module 'three/addons/*' {
   export const OrbitControls: any;
   const _default: any;

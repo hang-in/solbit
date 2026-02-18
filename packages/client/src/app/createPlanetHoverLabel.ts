@@ -14,12 +14,12 @@ export function createPlanetHoverLabel(opts: {
   label.style.top = "0px";
   label.style.transform = "translate(-50%, -120%)";
   label.style.zIndex = "42";
-  label.style.padding = "6px 10px";
-  label.style.borderRadius = "8px";
+  label.style.padding = "0";
+  label.style.borderRadius = "0";
   label.style.border = "none";
-  label.style.background = "rgba(12, 24, 40, 0.72)";
-  label.style.color = "rgba(224, 239, 255, 0.96)";
-  label.style.font = "700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace";
+  label.style.background = "transparent";
+  label.style.color = "#ffffff";
+  label.style.font = '700 12px/1 "Roboto Mono", "Roboto", monospace';
   label.style.letterSpacing = "0.04em";
   label.style.pointerEvents = "none";
   label.style.opacity = "0";

@@ -9,7 +9,7 @@ export function createModeBadge(root: HTMLElement) {
   badge.style.border = '1px solid rgba(255,255,255,0.24)';
   badge.style.borderRadius = '8px';
   badge.style.color = '#f2f5f7';
-  badge.style.font = '12px/1.4 monospace';
+  badge.style.font = '12px/1.4 "Roboto Mono", "Roboto", monospace';
   badge.style.pointerEvents = 'none';
   badge.style.whiteSpace = 'pre';
   root.appendChild(badge);

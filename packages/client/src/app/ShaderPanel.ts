@@ -10,7 +10,7 @@ export function createShaderPanel(root: HTMLElement) {
   panel.style.border = '1px solid rgba(255,255,255,0.2)';
   panel.style.borderRadius = '8px';
   panel.style.color = '#f2f5f7';
-  panel.style.font = '12px/1.45 monospace';
+  panel.style.font = '12px/1.45 "Roboto Mono", "Roboto", monospace';
   panel.style.pointerEvents = 'none';
   panel.style.whiteSpace = 'pre-wrap';
   panel.style.display = 'none';

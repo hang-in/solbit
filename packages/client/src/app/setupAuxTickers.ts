@@ -12,6 +12,7 @@ export function setupHudClockTicker(opts: {
 }) {
   let earthCounterDays = 0;
   let earthCounterLastPerfMs = performance.now();
+  let lastShineYear = 0;
   return opts.engine.onTick(() => {
     const hud = opts.hud();
     hud?.setFps?.(Math.max(0, Math.floor(Number(opts.state.fps) || 0)));
@@ -41,6 +42,10 @@ export function setupHudClockTicker(opts: {
     const dayCycle = 365;
     const elapsedYears = Math.floor(elapsedDays / dayCycle);
     const dayOfYear = (Math.floor(elapsedDays) % dayCycle) + 1;
+    if (elapsedYears > lastShineYear) {
+      lastShineYear = elapsedYears;
+      hud?.triggerBrandShine?.();
+    }
     const dayText = `${dayOfYear}d`;
     const yearText = `+${elapsedYears}y`;
     hud?.setSimClock?.(`${simLocal} | Earth ${dayText} ${yearText}`);

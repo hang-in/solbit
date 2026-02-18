@@ -46,12 +46,261 @@ const CORNER_POSITIONS = [
   -1, -1, -1
 ].map((v) => v * 0.85);
 
+function createCubeFaceTexture(label: string, backgroundHex: string) {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = backgroundHex;
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, size - 8, size - 8);
+  ctx.fillStyle = 'rgba(20,20,20,0.92)';
+  ctx.font = '700 74px "Roboto Mono", "Roboto", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, size / 2, size / 2 + 2);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createFaceDirectionTexture(label: string) {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  ctx.font = '700 156px "Roboto Mono", "Roboto", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+  ctx.strokeText(label, size / 2, size / 2 + 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.98)';
+  ctx.fillText(label, size / 2, size / 2 + 2);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createToonGradientMap() {
+  const data = new Uint8Array([
+    70, 70, 70, 255,
+    165, 165, 165, 255,
+    245, 245, 245, 255,
+  ]);
+  const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createAxisToneMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      cWhite: { value: new THREE.Color('#ffffff') },
+      cLight: { value: new THREE.Color('#dfe4ea') },
+      cMid: { value: new THREE.Color('#b9c0c8') },
+    },
+    vertexShader: `
+      varying vec3 vN;
+      void main() {
+        vN = normalize(normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vN;
+      uniform vec3 cWhite;
+      uniform vec3 cLight;
+      uniform vec3 cMid;
+      void main() {
+        vec3 n = normalize(vN);
+        vec3 an = abs(n);
+        vec3 col = cLight;
+        if (an.x >= an.y && an.x >= an.z) {
+          col = (n.x >= 0.0) ? cWhite : cLight;
+        } else if (an.y >= an.x && an.y >= an.z) {
+          col = (n.y >= 0.0) ? cWhite : cLight;
+        } else {
+          col = cMid;
+        }
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    side: THREE.DoubleSide,
+    transparent: false,
+    depthWrite: true,
+    depthTest: true,
+  });
+}
+
+function createDepthFadeLineMaterial(camera: any) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uNear: { value: Number(camera?.near ?? 0.1) },
+      uFar: { value: Number(camera?.far ?? 20.0) },
+      uColorNear: { value: new THREE.Color('#111111') },
+      uColorFar: { value: new THREE.Color('#9fa6af') },
+      uAlphaNear: { value: 0.9 },
+      uAlphaFar: { value: 0.2 },
+    },
+    vertexShader: `
+      varying float vDepth01;
+      uniform float uNear;
+      uniform float uFar;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float viewZ = -mv.z;
+        vDepth01 = clamp((viewZ - uNear) / max(1e-6, (uFar - uNear)), 0.0, 1.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      varying float vDepth01;
+      uniform vec3 uColorNear;
+      uniform vec3 uColorFar;
+      uniform float uAlphaNear;
+      uniform float uAlphaFar;
+      void main() {
+        vec3 col = mix(uColorNear, uColorFar, vDepth01);
+        float a = mix(uAlphaNear, uAlphaFar, vDepth01);
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+  });
+}
+
+function addAxisLabelsToModel(model: any) {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const half = size.clone().multiplyScalar(0.5);
+  const labelSize = Math.max(size.x, size.y, size.z) * 1.0;
+  const pad = Math.max(size.x, size.y, size.z) * 0.12;
+  const add = (faceDir: any, label: string) => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: createFaceDirectionTexture(label),
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(labelSize, labelSize), mat);
+    mesh.renderOrder = 30;
+    const dir = faceDir.clone().normalize();
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    const p = new THREE.Vector3(
+      dir.x * (half.x + pad),
+      dir.y * (half.y + pad),
+      dir.z * (half.z + pad),
+    );
+    mesh.position.copy(p);
+    mesh.userData = { ...(mesh.userData ?? {}), isAxisLabel: true, normalLocal: new THREE.Vector3(0, 0, 1) };
+    model.add(mesh);
+  };
+  add(new THREE.Vector3(1, 0, 0), '+X');
+  add(new THREE.Vector3(-1, 0, 0), '-X');
+  add(new THREE.Vector3(0, 1, 0), '+Y');
+  add(new THREE.Vector3(0, -1, 0), '-Y');
+  add(new THREE.Vector3(0, 0, 1), '+Z');
+  add(new THREE.Vector3(0, 0, -1), '-Z');
+}
+
+function addGlbAxisHitboxes(model: any, pickTargets: any[]) {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const half = size.clone().multiplyScalar(0.5);
+  const center = box.getCenter(new THREE.Vector3());
+  const mkHitMat = () => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.001, depthWrite: false });
+
+  const addFace = (dir: any) => {
+    const abs = new THREE.Vector3(Math.abs(dir.x), Math.abs(dir.y), Math.abs(dir.z));
+    const sx = abs.x > 0 ? 0.08 : size.x * 0.9;
+    const sy = abs.y > 0 ? 0.08 : size.y * 0.9;
+    const sz = abs.z > 0 ? 0.08 : size.z * 0.9;
+    const p = new THREE.Vector3(
+      center.x + dir.x * (half.x + 0.02),
+      center.y + dir.y * (half.y + 0.02),
+      center.z + dir.z * (half.z + 0.02),
+    );
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mkHitMat());
+    mesh.position.copy(p);
+    mesh.userData = { hotZone: true, kind: 'face', viewDir: dir.clone(), axis: dir.clone(), clickOnly: true };
+    model.add(mesh);
+    pickTargets.push(mesh);
+  };
+
+  const addEdge = (a: any, b: any) => {
+    const dir = a.clone().add(b).normalize();
+    const p = new THREE.Vector3(
+      center.x + a.x * (half.x + 0.01) + b.x * (half.x + 0.01),
+      center.y + a.y * (half.y + 0.01) + b.y * (half.y + 0.01),
+      center.z + a.z * (half.z + 0.01) + b.z * (half.z + 0.01),
+    );
+    const axisLen = Math.max(size.x, size.y, size.z) * 0.48;
+    const thickness = Math.max(size.x, size.y, size.z) * 0.15;
+    const geo =
+      Math.abs(dir.x) < 0.001 ? new THREE.BoxGeometry(axisLen, thickness, thickness)
+      : Math.abs(dir.y) < 0.001 ? new THREE.BoxGeometry(thickness, axisLen, thickness)
+      : new THREE.BoxGeometry(thickness, thickness, axisLen);
+    const mesh = new THREE.Mesh(geo, mkHitMat());
+    mesh.position.copy(p);
+    mesh.userData = { hotZone: true, kind: 'edge', viewDir: dir.clone(), axis: dir.clone(), clickOnly: true };
+    model.add(mesh);
+    pickTargets.push(mesh);
+  };
+
+  const addCorner = (sx: number, sy: number, sz: number) => {
+    const dir = new THREE.Vector3(sx, sy, sz).normalize();
+    const p = new THREE.Vector3(
+      center.x + sx * (half.x + 0.01),
+      center.y + sy * (half.y + 0.01),
+      center.z + sz * (half.z + 0.01),
+    );
+    const s = Math.max(size.x, size.y, size.z) * 0.22;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mkHitMat());
+    mesh.position.copy(p);
+    mesh.userData = { hotZone: true, kind: 'corner', viewDir: dir.clone(), axis: dir.clone(), clickOnly: true };
+    model.add(mesh);
+    pickTargets.push(mesh);
+  };
+
+  const xP = new THREE.Vector3(1, 0, 0);
+  const xN = new THREE.Vector3(-1, 0, 0);
+  const yP = new THREE.Vector3(0, 1, 0);
+  const yN = new THREE.Vector3(0, -1, 0);
+  const zP = new THREE.Vector3(0, 0, 1);
+  const zN = new THREE.Vector3(0, 0, -1);
+
+  [xP, xN, yP, yN, zP, zN].forEach(addFace);
+  [yP, yN].forEach((y) => [zP, zN].forEach((z) => addEdge(y, z)));
+  [xP, xN].forEach((x) => [zP, zN].forEach((z) => addEdge(x, z)));
+  [xP, xN].forEach((x) => [yP, yN].forEach((y) => addEdge(x, y)));
+  [-1, 1].forEach((sx) => [-1, 1].forEach((sy) => [-1, 1].forEach((sz) => addCorner(sx, sy, sz))));
+}
+
 export function installCornerGizmoOverlay(opts: {
   root: HTMLElement;
-  onFocusAxis: (axis: any) => void;
+  onFocusAxis: (axis: any, detail?: { kind: 'face' | 'edge' | 'corner'; viewDir: any }) => void;
   getCamera?: () => any;
   getControls?: () => any;
 }) {
+  const GLB_ONLY = true;
   const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
   const narrow = window.matchMedia?.('(max-width: 1024px)')?.matches ?? false;
   const touch = (navigator as any)?.maxTouchPoints > 0;
@@ -98,63 +347,290 @@ export function installCornerGizmoOverlay(opts: {
   const gizmoRoot = new THREE.Group();
   scene.add(gizmoRoot);
 
-  const shaftLen = 1.22;
-  const headLen = 0.34;
-  const headWidth = 0.2;
-  const pickTargets: any[] = [];
-  const axisDefs = [
-    { label: '+X', axis: new THREE.Vector3(1, 0, 0), color: '#ff6b6b', showLabel: true },
-    { label: '-X', axis: new THREE.Vector3(-1, 0, 0), color: '#ff9f43', showLabel: false },
-    { label: '+Y', axis: new THREE.Vector3(0, 1, 0), color: '#4dd0e1', showLabel: true },
-    { label: '-Y', axis: new THREE.Vector3(0, -1, 0), color: '#54a0ff', showLabel: false },
-    { label: '+Z', axis: new THREE.Vector3(0, 0, 1), color: '#1dd1a1', showLabel: true },
-    { label: '-Z', axis: new THREE.Vector3(0, 0, -1), color: '#feca57', showLabel: false }
+  const faceAxes = [
+    new THREE.Vector3(1, 0, 0), // +X
+    new THREE.Vector3(-1, 0, 0), // -X
+    new THREE.Vector3(0, 1, 0), // +Y
+    new THREE.Vector3(0, -1, 0), // -Y
+    new THREE.Vector3(0, 0, 1), // +Z
+    new THREE.Vector3(0, 0, -1), // -Z
   ];
-
-  const originMarker = new THREE.Mesh(
-    new THREE.SphereGeometry(0.12, 18, 18),
-    new THREE.MeshBasicMaterial({ color: 0xb8c3d1, transparent: true, opacity: 0.95 })
+  const pickMaterials = Array.from({ length: 6 }, () =>
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.001,
+      depthWrite: false,
+      color: 0xffffff,
+    }),
   );
-  gizmoRoot.add(originMarker);
+  const pickCube = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.9, 1.9), pickMaterials as any);
+  pickCube.userData = { type: 'pickCube', clickOnly: true };
+  gizmoRoot.add(pickCube);
 
-  for (const def of axisDefs) {
-    const baseColor = new THREE.Color(def.color);
-    const lineMat = new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0.95 });
-    const lineGeom = new THREE.BufferGeometry().setFromPoints([
-      def.axis.clone().multiplyScalar(0.18),
-      def.axis.clone().multiplyScalar(shaftLen)
-    ]);
-    const line = new THREE.Line(lineGeom, lineMat);
+  const TONE_LIGHT = '#f7f8f9';
+  const TONE_SHADE = '#d6dbe1';
+  const keyDir = new THREE.Vector3(1, 1, 1).normalize();
+  const toneForDir = (dir: any) => (dir.clone().normalize().dot(keyDir) >= 0 ? TONE_LIGHT : TONE_SHADE);
 
-    const coneGeom = new THREE.ConeGeometry(headWidth, headLen, 18);
-    const coneMat = new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.98 });
-    const cone = new THREE.Mesh(coneGeom, coneMat);
-    cone.position.copy(def.axis.clone().multiplyScalar(shaftLen + headLen * 0.46));
-    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), def.axis);
+  const bevelStripMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+  });
+  const innerFaceNormals = [
+    new THREE.Vector3(1, 0, 0),   // +X
+    new THREE.Vector3(-1, 0, 0),  // -X
+    new THREE.Vector3(0, 1, 0),   // +Y
+    new THREE.Vector3(0, -1, 0),  // -Y
+    new THREE.Vector3(0, 0, 1),   // +Z
+    new THREE.Vector3(0, 0, -1),  // -Z
+  ];
+  const innerFaceMaterials = innerFaceNormals.map(
+    (n) => new THREE.MeshBasicMaterial({
+      color: toneForDir(n),
+      transparent: false,
+      opacity: 1,
+    }),
+  );
+  const innerCube = new THREE.Mesh(new THREE.BoxGeometry(1.66, 1.66, 1.66), innerFaceMaterials as any);
+  innerCube.userData = { type: 'innerCube' };
+  gizmoRoot.add(innerCube);
+  const addFaceDirection = (axis: 'x' | 'y' | 'z', sign: number, label: string) => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: createFaceDirectionTexture(label),
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.FrontSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.84), mat);
+    mesh.renderOrder = 10;
+    const inset = 0.895;
+    if (axis === 'x') {
+      mesh.position.set(sign * inset, 0, 0);
+      mesh.rotation.y = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
+    } else if (axis === 'y') {
+      mesh.position.set(0, sign * inset, 0);
+      mesh.rotation.x = sign > 0 ? -Math.PI / 2 : Math.PI / 2;
+    } else {
+      mesh.position.set(0, 0, sign * inset);
+      mesh.rotation.y = sign > 0 ? 0 : Math.PI;
+    }
+    mesh.userData = { type: 'faceDirection' };
+    gizmoRoot.add(mesh);
+  };
+  addFaceDirection('x', 1, '+X');
+  addFaceDirection('x', -1, '-X');
+  addFaceDirection('y', 1, '+Y');
+  addFaceDirection('y', -1, '-Y');
+  addFaceDirection('z', 1, '+Z');
+  addFaceDirection('z', -1, '-Z');
+  const addBevelStrip = (axis: 'x' | 'y' | 'z', s1: number, s2: number) => {
+    // Keep strips aligned with face panel boundary (avoid "outer ring + inner cube" look).
+    const h = 0.905;
+    const t = 0.24;
+    const l = 1.88;
+    const geo =
+      axis === 'x' ? new THREE.BoxGeometry(l, t, t)
+      : axis === 'y' ? new THREE.BoxGeometry(t, l, t)
+      : new THREE.BoxGeometry(t, t, l);
+    const mat = bevelStripMat.clone();
+    const stripDir =
+      axis === 'x' ? new THREE.Vector3(0, s1, s2)
+      : axis === 'y' ? new THREE.Vector3(s1, 0, s2)
+      : new THREE.Vector3(s1, s2, 0);
+    mat.color.set(toneForDir(stripDir));
+    const mesh = new THREE.Mesh(geo, mat);
+    if (axis === 'x') {
+      mesh.position.set(0, s1 * h, s2 * h);
+      mesh.rotation.x = Math.PI * 0.25 * (s1 * s2);
+    } else if (axis === 'y') {
+      mesh.position.set(s1 * h, 0, s2 * h);
+      mesh.rotation.y = Math.PI * 0.25 * (s1 * s2);
+    } else {
+      mesh.position.set(s1 * h, s2 * h, 0);
+      mesh.rotation.z = Math.PI * 0.25 * (s1 * s2);
+    }
+    mesh.userData = { type: 'bevelStrip' };
+    gizmoRoot.add(mesh);
 
-    const labelSprite = createAxisLabelSprite(def.label, def.color);
-    labelSprite.position.copy(def.axis.clone().multiplyScalar(shaftLen + headLen + 0.32));
-    labelSprite.scale.set(1.25, 0.5, 1);
+    const stripOutline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.45,
+        linewidth: 2,
+      }),
+    );
+    stripOutline.position.copy(mesh.position);
+    stripOutline.rotation.copy(mesh.rotation);
+    stripOutline.userData = { type: 'bevelStripOutline' };
+    gizmoRoot.add(stripOutline);
+  };
+  [-1, 1].forEach((s1) => {
+    [-1, 1].forEach((s2) => {
+      addBevelStrip('x', s1, s2);
+      addBevelStrip('y', s1, s2);
+      addBevelStrip('z', s1, s2);
+    });
+  });
 
-    const group = new THREE.Group();
-    group.userData = { axis: def.axis.clone(), type: 'axisArrow' };
-    group.add(line);
-    group.add(cone);
-    if (def.showLabel) group.add(labelSprite);
-    gizmoRoot.add(group);
-    pickTargets.push(cone);
-    cone.userData = {
-      type: 'axisArrow',
-      axis: def.axis.clone(),
-      group,
-      baseColor,
-      baseOpacity: coneMat.opacity
+  const cubeEdge = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(2.1, 2.1, 2.1)),
+    new THREE.LineBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.16,
+      linewidth: 2,
+    }),
+  );
+  gizmoRoot.add(cubeEdge);
+
+  const hotzoneMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0.001,
+    depthWrite: false,
+    color: 0xbfc4ca,
+  });
+  const cornerCapMat = new THREE.MeshBasicMaterial({
+    color: 0xe6eaef,
+  });
+  const half = 0.95;
+  const pickTargets: any[] = GLB_ONLY ? [] : [pickCube];
+  const addEdgeHotzone = (axis: 'x' | 'y' | 'z', s1: number, s2: number) => {
+    const size =
+      axis === 'x' ? new THREE.Vector3(2.2, 0.42, 0.42)
+      : axis === 'y' ? new THREE.Vector3(0.42, 2.2, 0.42)
+      : new THREE.Vector3(0.42, 0.42, 2.2);
+    const pos =
+      axis === 'x' ? new THREE.Vector3(0, s1 * half, s2 * half)
+      : axis === 'y' ? new THREE.Vector3(s1 * half, 0, s2 * half)
+      : new THREE.Vector3(s1 * half, s2 * half, 0);
+    const v1 =
+      axis === 'x' ? new THREE.Vector3(0, s1, 0)
+      : axis === 'y' ? new THREE.Vector3(s1, 0, 0)
+      : new THREE.Vector3(s1, 0, 0);
+    const v2 =
+      axis === 'x' ? new THREE.Vector3(0, 0, s2)
+      : axis === 'y' ? new THREE.Vector3(0, 0, s2)
+      : new THREE.Vector3(0, s2, 0);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(size.x, size.y, size.z),
+      hotzoneMat.clone(),
+    );
+    mesh.position.copy(pos);
+    mesh.userData = {
+      hotZone: true,
+      clickOnly: true,
+      kind: 'edge',
+      viewDir: v1.clone().add(v2).normalize(),
+      axis: v1.clone().add(v2).normalize(),
     };
-  }
+    gizmoRoot.add(mesh);
+    if (!GLB_ONLY) pickTargets.push(mesh);
+  };
+  const addCornerHotzone = (sx: number, sy: number, sz: number) => {
+    const mat = cornerCapMat.clone();
+    mat.color.set(toneForDir(new THREE.Vector3(sx, sy, sz)));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), mat);
+    mesh.position.set(sx * half, sy * half, sz * half);
+    const dir = new THREE.Vector3(sx, sy, sz).normalize();
+    mesh.userData = { hotZone: true, kind: 'corner', viewDir: dir, axis: dir.clone() };
+    gizmoRoot.add(mesh);
+    const cornerHitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.44, 0.44),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.001, depthWrite: false }),
+    );
+    cornerHitbox.position.copy(mesh.position);
+    cornerHitbox.userData = {
+      hotZone: true,
+      clickOnly: true,
+      kind: 'corner',
+      viewDir: dir.clone(),
+      axis: dir.clone(),
+    };
+    gizmoRoot.add(cornerHitbox);
+    if (!GLB_ONLY) pickTargets.push(cornerHitbox);
+
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.28, 0.28, 0.28)),
+      new THREE.LineBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.62,
+        linewidth: 2,
+      }),
+    );
+    outline.position.copy(mesh.position);
+    outline.userData = { type: 'cornerCapOutline' };
+    gizmoRoot.add(outline);
+  };
+  [-1, 1].forEach((s1) => {
+    [-1, 1].forEach((s2) => {
+      addEdgeHotzone('x', s1, s2);
+      addEdgeHotzone('y', s1, s2);
+      addEdgeHotzone('z', s1, s2);
+      addCornerHotzone(s1, s2, -1);
+      addCornerHotzone(s1, s2, 1);
+    });
+  });
+
+  const setLegacyVisualsVisible = (visible: boolean) => {
+    gizmoRoot.traverse((obj: any) => {
+      if (obj === gizmoRoot) return;
+      if (obj.userData?.clickOnly) return;
+      obj.visible = visible;
+    });
+  };
+
+  const loadExternalGizmo = async () => {
+    try {
+      // GLB-only mode: hide procedural visuals from first frame.
+      setLegacyVisualsVisible(false);
+      const mod: any = await import('three/addons/loaders/GLTFLoader.js');
+      const loader = new mod.GLTFLoader();
+      loader.load(
+        '/glb/gizmo.glb',
+        (gltf: any) => {
+          if (disposed) return;
+          const model = gltf?.scene;
+          if (!model) return;
+          const axisToneMat = createAxisToneMaterial();
+          model.traverse((obj: any) => {
+            if (!obj?.isMesh) return;
+            obj.material = axisToneMat;
+            const edge = new THREE.LineSegments(
+              new THREE.EdgesGeometry(obj.geometry),
+              createDepthFadeLineMaterial(camera),
+            );
+            edge.renderOrder = 20;
+            obj.add(edge);
+          });
+          const box = new THREE.Box3().setFromObject(model);
+          const size = box.getSize(new THREE.Vector3());
+          const maxDim = Math.max(size.x, size.y, size.z, 1e-6);
+          const targetSize = 2.1;
+          const s = targetSize / maxDim;
+          model.scale.setScalar(s);
+          const scaledBox = new THREE.Box3().setFromObject(model);
+          const center = scaledBox.getCenter(new THREE.Vector3());
+          model.position.sub(center);
+          addAxisLabelsToModel(model);
+          addGlbAxisHitboxes(model, pickTargets);
+          model.userData = { ...(model.userData ?? {}), type: 'externalGizmoModel' };
+          gizmoRoot.add(model);
+        },
+        undefined,
+        () => {},
+      );
+    } catch {
+      // no-op: user requested GLB-only path
+    }
+  };
+  void loadExternalGizmo();
 
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2(2, 2);
-  let hovered: any = null;
+  let hoveredFaceIndex = -1;
   let dragging = false;
   let dragMoved = false;
   let dragStartX = 0;
@@ -166,23 +642,8 @@ export function installCornerGizmoOverlay(opts: {
   let disposed = false;
   let rafId = 0;
 
-  function resetHoverVisual(target: any) {
-    if (!target) return;
-    const t: any = target;
-    if (t.userData?.type === 'axisArrow') {
-      t.material.color.copy(t.userData.baseColor);
-      t.material.opacity = t.userData.baseOpacity;
-    }
-  }
-
-  function applyHoverVisual(target: any) {
-    if (!target) return;
-    const t: any = target;
-    if (t.userData?.type === 'axisArrow') {
-      t.material.color.set('#ffffff');
-      t.material.opacity = 1;
-    }
-  }
+  function resetHoverVisual(_faceIndex: number) {}
+  function applyHoverVisual(_faceIndex: number) {}
 
   function onPointerMove(ev: PointerEvent) {
     const rect = renderer.domElement.getBoundingClientRect();
@@ -214,8 +675,8 @@ export function installCornerGizmoOverlay(opts: {
 
   function onPointerLeave() {
     pointer.set(2, 2);
-    resetHoverVisual(hovered);
-    hovered = null;
+    resetHoverVisual(hoveredFaceIndex);
+    hoveredFaceIndex = -1;
     host.style.cursor = 'auto';
   }
 
@@ -245,11 +706,60 @@ export function installCornerGizmoOverlay(opts: {
 
   function onClick(ev: MouseEvent) {
     if (dragMoved) return;
-    if (!hovered) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    pointer.y = -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const intersects = raycaster.intersectObjects(pickTargets, false);
+    if (!intersects.length) return;
     ev.stopPropagation();
-    const axis = hovered.userData?.axis?.clone?.();
+    const hit = intersects[0];
+    const hot = hit.object?.userData?.hotZone ? hit.object.userData : null;
+    if (hot) {
+      const axis = hot.axis?.clone?.() ?? hot.viewDir?.clone?.();
+      const viewDir = hot.viewDir?.clone?.() ?? axis?.clone?.();
+      if (!axis || !viewDir) return;
+      opts.onFocusAxis(axis, { kind: hot.kind, viewDir });
+      return;
+    }
+    const materialIndex = hit.face?.materialIndex ?? hoveredFaceIndex;
+    if (materialIndex < 0) return;
+    const axis = faceAxes[materialIndex]?.clone?.();
     if (!axis) return;
-    opts.onFocusAxis(axis);
+    const local = pickCube.worldToLocal(hit.point.clone());
+    const eps = 0.12;
+    const faceMap = [
+      { comp: 'x', sign: 1, others: ['y', 'z'] as const },
+      { comp: 'x', sign: -1, others: ['y', 'z'] as const },
+      { comp: 'y', sign: 1, others: ['x', 'z'] as const },
+      { comp: 'y', sign: -1, others: ['x', 'z'] as const },
+      { comp: 'z', sign: 1, others: ['x', 'y'] as const },
+      { comp: 'z', sign: -1, others: ['x', 'y'] as const },
+    ][materialIndex];
+    if (!faceMap) {
+      opts.onFocusAxis(axis, { kind: 'face', viewDir: axis.clone() });
+      return;
+    }
+    const axisFromComp = (comp: 'x' | 'y' | 'z', sign: number) =>
+      new THREE.Vector3(
+        comp === 'x' ? sign : 0,
+        comp === 'y' ? sign : 0,
+        comp === 'z' ? sign : 0,
+      );
+    const nearAxes = faceMap.others
+      .filter((comp) => half - Math.abs(local[comp]) <= eps)
+      .map((comp) => axisFromComp(comp, local[comp] >= 0 ? 1 : -1));
+    if (nearAxes.length >= 2) {
+      const viewDir = axis.clone().add(nearAxes[0]).add(nearAxes[1]).normalize();
+      opts.onFocusAxis(axis, { kind: 'corner', viewDir });
+      return;
+    }
+    if (nearAxes.length === 1) {
+      const viewDir = axis.clone().add(nearAxes[0]).normalize();
+      opts.onFocusAxis(axis, { kind: 'edge', viewDir });
+      return;
+    }
+    opts.onFocusAxis(axis, { kind: 'face', viewDir: axis.clone() });
   }
 
   renderer.domElement.addEventListener('pointermove', onPointerMove);
@@ -264,16 +774,24 @@ export function installCornerGizmoOverlay(opts: {
 
     const mainCam = opts.getCamera?.();
     if (mainCam?.quaternion) gizmoRoot.quaternion.copy(mainCam.quaternion).invert();
-
+    gizmoRoot.traverse((obj: any) => {
+      if (!obj?.isMesh || !obj.userData?.isAxisLabel) return;
+      const nLocal = obj.userData.normalLocal ?? new THREE.Vector3(0, 0, 1);
+      const nWorld = nLocal.clone().applyQuaternion(obj.getWorldQuaternion(new THREE.Quaternion())).normalize();
+      const pWorld = obj.getWorldPosition(new THREE.Vector3());
+      const toCam = camera.position.clone().sub(pWorld).normalize();
+      obj.visible = nWorld.dot(toCam) > 0.02;
+    });
     raycaster.setFromCamera(pointer, camera);
     const intersects = raycaster.intersectObjects(pickTargets, false);
-    const nextHovered = intersects[0]?.object ?? null;
-    if (nextHovered !== hovered) {
-      resetHoverVisual(hovered);
-      hovered = nextHovered;
-      applyHoverVisual(hovered);
-      host.style.cursor = hovered ? 'pointer' : 'auto';
+    const faceHit = intersects.find((it: any) => it.object === pickCube);
+    const nextHoveredFace = faceHit?.face?.materialIndex ?? -1;
+    if (nextHoveredFace !== hoveredFaceIndex) {
+      resetHoverVisual(hoveredFaceIndex);
+      hoveredFaceIndex = nextHoveredFace;
+      applyHoverVisual(hoveredFaceIndex);
     }
+    host.style.cursor = intersects.length > 0 ? 'pointer' : 'auto';
 
     renderer.render(scene, camera);
   }
@@ -341,7 +859,7 @@ function createAxisLabelSprite(label: string, color: string) {
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = color;
-  ctx.font = '700 74px Arial';
+  ctx.font = '700 74px "Roboto Condensed", "Roboto", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2);
@@ -359,7 +877,7 @@ function createAxisLabelSprite(label: string, color: string) {
 
 function installDomFallback(opts: {
   root: HTMLElement;
-  onFocusAxis: (axis: any) => void;
+  onFocusAxis: (axis: any, detail?: { kind: 'face' | 'edge' | 'corner'; viewDir: any }) => void;
 }) {
   const host = document.createElement('div');
   host.style.position = 'fixed';
@@ -394,7 +912,7 @@ function installDomFallback(opts: {
     btn.style.borderRadius = '6px';
     btn.style.background = cell.color;
     btn.style.color = '#111';
-    btn.style.font = '700 12px/1 sans-serif';
+    btn.style.font = '700 12px/1 "Roboto Condensed", "Roboto", sans-serif';
     btn.style.cursor = 'pointer';
     btn.style.padding = '0';
     const onClick = (ev: MouseEvent) => {
@@ -446,7 +964,7 @@ function drawFaces({
     ctx.fillStyle = bg;
     ctx.fillRect(x, y, resolution, resolution);
     ctx.fillStyle = fg;
-    ctx.font = `bold ${resolution * 0.28}px Arial`;
+    ctx.font = `bold ${resolution * 0.28}px "Roboto Condensed", "Roboto", Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, x + resolution / 2, y + resolution / 2);

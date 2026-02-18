@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PostProcessing, WebGPURenderer } from 'three/webgpu';
 import { pass } from 'three/tsl';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ArcballControls } from 'three/addons/controls/ArcballControls.js';
 import { bloom } from '../render/BloomNode.js';
 import { computeFocusCameraPosition, computeFocusDistance } from './cameraMath.js';
 import { ExposureController, type ExposureControllerParams } from '../render/ExposureController.js';
@@ -74,14 +74,39 @@ export class Engine {
       this.resize();
       this.container.appendChild(this.renderer.domElement);
 
-      console.log('[Engine] OrbitControls imported, creating instance...');
-      this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-      this.controls.enableDamping = true;
-      this.controls.enablePan = true;
-      this.controls.screenSpacePanning = true;
-      this.controls.panSpeed = 1.15;
+      console.log('[Engine] ArcballControls imported, creating instance...');
+      this.controls = new ArcballControls(this.camera, this.renderer.domElement, this.scene);
+      this.controls.enabled = true;
+      this.controls.enableAnimations = true;
+      this.controls.setGizmosVisible?.(false);
       this.controls.minDistance = 0.05;
-      if ('zoomToCursor' in this.controls) this.controls.zoomToCursor = true;
+      this.controls.maxDistance = Number.POSITIVE_INFINITY;
+      if (!this.controls.target) this.controls.target = new THREE.Vector3(0, 0, 0);
+      const rawUpdate = this.controls.update?.bind(this.controls);
+      this.controls.getDistance = this.controls.getDistance ?? (() => {
+        const t = this.controls.target ?? new THREE.Vector3(0, 0, 0);
+        return this.camera.position.distanceTo(t);
+      });
+      this.controls.getAzimuthalAngle = this.controls.getAzimuthalAngle ?? (() => {
+        const t = this.controls.target ?? new THREE.Vector3(0, 0, 0);
+        const off = this.camera.position.clone().sub(t);
+        return Math.atan2(off.x, off.z);
+      });
+      this.controls.update = () => {
+        const t = this.controls.target ?? new THREE.Vector3(0, 0, 0);
+        const off = this.camera.position.clone().sub(t);
+        const dist = off.length();
+        const dMin = Number.isFinite(this.controls.minDistance) ? this.controls.minDistance : 0;
+        const dMax = Number.isFinite(this.controls.maxDistance) ? this.controls.maxDistance : Number.POSITIVE_INFINITY;
+        const clamped = THREE.MathUtils.clamp(dist, Math.max(1e-6, dMin), Math.max(dMin, dMax));
+        if (Math.abs(clamped - dist) > 1e-6) {
+          const dir = dist > 1e-6 ? off.multiplyScalar(1 / dist) : new THREE.Vector3(0, 0, 1);
+          this.camera.position.copy(t.clone().add(dir.multiplyScalar(clamped)));
+        }
+        if (this.controls.setTarget) this.controls.setTarget(t.x, t.y, t.z);
+        rawUpdate?.();
+      };
+      this.controls.update();
 
       console.log('[Engine] setupPostProcessing...');
       this.setupPostProcessing();

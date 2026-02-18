@@ -16,6 +16,13 @@ export function createHudOverlay(opts: {
   @keyframes solbitLogoSpin {
     from { transform: rotate(0deg); }
     to { transform: rotate(-360deg); }
+  }
+  @keyframes solbitBrandShine {
+    from { background-position: -180% 50%; }
+    to { background-position: 240% 50%; }
+  }
+  .solbit-brand-shine {
+    animation: solbitBrandShine 1.8s ease-out 1;
   }`;
   document.head.appendChild(style);
 
@@ -29,7 +36,7 @@ export function createHudOverlay(opts: {
   fpsBadge.style.transform = 'none';
   fpsBadge.style.zIndex = '40';
   fpsBadge.style.color = 'rgba(225, 236, 255, 0.95)';
-  fpsBadge.style.font = '700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  fpsBadge.style.font = '700 12px/1 "Roboto Mono", "Roboto", monospace';
   fpsBadge.style.textAlign = 'right';
   fpsBadge.style.userSelect = 'none';
   fpsBadge.style.pointerEvents = 'none';
@@ -40,7 +47,7 @@ export function createHudOverlay(opts: {
   simClockBadge.style.position = 'fixed';
   simClockBadge.style.zIndex = '40';
   simClockBadge.style.color = 'rgba(208, 226, 255, 0.94)';
-  simClockBadge.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  simClockBadge.style.font = '600 10px/1 "Roboto Mono", "Roboto", monospace';
   simClockBadge.style.userSelect = 'none';
   simClockBadge.style.pointerEvents = 'none';
   simClockBadge.textContent = '';
@@ -53,7 +60,7 @@ export function createHudOverlay(opts: {
       simClockBadge.style.right = 'auto';
       simClockBadge.style.transform = 'none';
       simClockBadge.style.textAlign = 'left';
-      simClockBadge.style.font = '600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+      simClockBadge.style.font = '600 9px/1 "Roboto Mono", "Roboto", monospace';
       return;
     }
     simClockBadge.style.left = '50%';
@@ -62,7 +69,7 @@ export function createHudOverlay(opts: {
     simClockBadge.style.right = 'auto';
     simClockBadge.style.transform = 'translateX(-50%)';
     simClockBadge.style.textAlign = 'center';
-    simClockBadge.style.font = '600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+    simClockBadge.style.font = '600 10px/1 "Roboto Mono", "Roboto", monospace';
   };
   applySimClockLayout();
   if (typeof window !== 'undefined') {
@@ -88,7 +95,7 @@ export function createHudOverlay(opts: {
   logo.style.display = 'grid';
   logo.style.placeItems = 'center';
   logo.style.color = '#ffc36b';
-  logo.style.font = '700 24px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
+  logo.style.font = '700 24px/1 "Roboto Condensed", "Roboto", sans-serif';
   logo.style.background = 'rgba(255, 166, 61, 0.18)';
   logo.style.backdropFilter = 'blur(2px)';
   logo.style.boxShadow = '0 0 14px rgba(255, 163, 71, 0.28)';
@@ -111,7 +118,7 @@ export function createHudOverlay(opts: {
   const speedLabel = document.createElement('div');
   speedLabel.textContent = 'SPEED';
   speedLabel.style.color = 'rgba(195, 220, 250, 0.92)';
-  speedLabel.style.font = '700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  speedLabel.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
   speedLabel.style.letterSpacing = '0.06em';
 
   const speedBtn = document.createElement('button');
@@ -123,7 +130,7 @@ export function createHudOverlay(opts: {
   speedBtn.style.borderRadius = '999px';
   speedBtn.style.background = 'rgba(17, 60, 84, 0.82)';
   speedBtn.style.color = '#b7e7ff';
-  speedBtn.style.font = '800 12px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
+  speedBtn.style.font = '800 12px/1 "Roboto Condensed", "Roboto", sans-serif';
   speedBtn.style.cursor = 'pointer';
   speedBtn.textContent = 'L';
   const onSpeedClick = (ev: MouseEvent) => {
@@ -142,7 +149,7 @@ export function createHudOverlay(opts: {
   const modeLabel = document.createElement('div');
   modeLabel.textContent = 'MODE';
   modeLabel.style.color = 'rgba(255, 215, 180, 0.95)';
-  modeLabel.style.font = '700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  modeLabel.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
   modeLabel.style.letterSpacing = '0.06em';
 
   const modeBtn = document.createElement('button');
@@ -154,7 +161,7 @@ export function createHudOverlay(opts: {
   modeBtn.style.borderRadius = '999px';
   modeBtn.style.background = 'rgba(87, 44, 17, 0.84)';
   modeBtn.style.color = '#ffd9b5';
-  modeBtn.style.font = '800 14px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
+  modeBtn.style.font = '800 14px/1 "Roboto Condensed", "Roboto", sans-serif';
   modeBtn.style.cursor = 'pointer';
   modeBtn.textContent = 'C';
   const onModeClick = (ev: MouseEvent) => {
@@ -171,12 +178,29 @@ export function createHudOverlay(opts: {
   brandRow.style.justifyContent = 'flex-end';
   brandRow.style.gap = '8px';
   const brandText = document.createElement('div');
-  brandText.textContent = `SOLBIT v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'} beta`;
-  brandText.style.color = 'rgba(255, 205, 145, 0.92)';
-  brandText.style.font = '700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  brandText.style.display = 'inline-flex';
+  brandText.style.alignItems = 'baseline';
+  brandText.style.gap = '6px';
   brandText.style.letterSpacing = '0.02em';
   brandText.style.userSelect = 'none';
   brandText.style.pointerEvents = 'none';
+  const brandWord = document.createElement('span');
+  brandWord.textContent = 'SOLBIT';
+  brandWord.style.color = 'transparent';
+  brandWord.style.background =
+    'linear-gradient(110deg, rgba(255,205,145,0.92) 0%, rgba(255,235,200,0.98) 18%, rgba(255,205,145,0.92) 34%, rgba(255,205,145,0.92) 100%)';
+  brandWord.style.backgroundSize = '220% 100%';
+  brandWord.style.backgroundPosition = '0% 50%';
+  (brandWord.style as any).webkitBackgroundClip = 'text';
+  brandWord.style.backgroundClip = 'text';
+  brandWord.style.font = '700 15px/1 "Roboto Mono", "Roboto", monospace';
+  const brandVersion = document.createElement('span');
+  brandVersion.textContent = `v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}b`;
+  brandVersion.style.color = 'rgba(255, 205, 145, 0.92)';
+  brandVersion.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
+  brandVersion.style.letterSpacing = '0.06em';
+  brandText.appendChild(brandWord);
+  brandText.appendChild(brandVersion);
   brandRow.appendChild(brandText);
   brandRow.appendChild(logo);
 
@@ -233,6 +257,11 @@ export function createHudOverlay(opts: {
     },
     setSimClock(text: string) {
       simClockBadge.textContent = text;
+    },
+    triggerBrandShine() {
+      brandWord.classList.remove('solbit-brand-shine');
+      void brandWord.offsetWidth;
+      brandWord.classList.add('solbit-brand-shine');
     },
     setDemoCounter(value: number | null) {
       void value;
