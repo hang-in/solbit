@@ -82,6 +82,7 @@ export function registerSimulationTick(opts: {
   cameraController: any;
   getFocusBodyRenderRadius: (bodyName: string) => number;
   onUnfocus: () => void;
+  isMotionFreezeActive?: () => boolean;
   onFollowTargetUpdate?: () => void;
   onRenderShaderPanel?: () => void;
 }) {
@@ -103,10 +104,15 @@ export function registerSimulationTick(opts: {
   const planetRawPositions = new Map<string, any>();
 
   opts.engine.onTick((dt: number) => {
+    const motionFreeze = Boolean(opts.isMotionFreezeActive?.());
+    const effectiveOrbitSpeedBoost = motionFreeze ? 0 : opts.timeParams.orbitSpeedBoost;
+    const effectiveRotationSpeedBoost = motionFreeze ? 0 : Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1);
+    const effectiveOrbitVisibilityBoost = motionFreeze ? 0 : opts.timeParams.orbitVisibilityBoost;
     const getSatelliteOrbitProfileBoost = (parentName: string) => {
+      if (motionFreeze) return 0;
       const parentBaseBoost = Math.max(
         0.001,
-        opts.getPlanetOrbitBoost(parentName, opts.timeParams.orbitSpeedBoost)
+        opts.getPlanetOrbitBoost(parentName, effectiveOrbitSpeedBoost)
       );
       if (parentName === 'Earth') {
         // Target Moon ~= 3 orbits per Earth orbit.
@@ -194,12 +200,12 @@ export function registerSimulationTick(opts: {
       orbitSpeedX: 1,
       // rotationMult is per-body and tied to the same orbit boost chain below.
       rotationMult: 1,
-      orbitVisibilityBoost: opts.timeParams.orbitVisibilityBoost,
+      orbitVisibilityBoost: effectiveOrbitVisibilityBoost,
       trailCurvature: trailParams.trailCurvature,
       trailSunWeight: trailParams.trailSunWeight,
       trailOrbitBoost: trailParams.trailOrbitBoost,
       // Extra trail damping for H preset to reduce frame-drop induced warping.
-      trailDamping: opts.timeParams.orbitSpeedBoost >= 3 ? 0.78 : 1,
+      trailDamping: effectiveOrbitSpeedBoost >= 3 ? 0.78 : 1,
       perspectiveContrast: trailParams.perspectiveContrast,
       perspectiveBaseScale: trailParams.perspectiveBaseScale
     };
@@ -207,7 +213,7 @@ export function registerSimulationTick(opts: {
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
     opts.planets.forEach((planet, name) => {
       if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
-      const orbitProfileBoost = opts.getPlanetOrbitBoost(name, opts.timeParams.orbitSpeedBoost);
+      const orbitProfileBoost = motionFreeze ? 0 : opts.getPlanetOrbitBoost(name, effectiveOrbitSpeedBoost);
       planet.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
         deferTrailUpdate: true,
@@ -216,10 +222,10 @@ export function registerSimulationTick(opts: {
         // Keep spin/orbit relation stable for each body:
         // spinsPerOrbit ~= (orbitalPeriod / rotationPeriod) * PLANET_ROTATION_SCALE
         rotationMult:
-          opts.timeParams.orbitVisibilityBoost *
+          effectiveOrbitVisibilityBoost *
           orbitProfileBoost *
           PLANET_ROTATION_SCALE *
-          Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1)
+          effectiveRotationSpeedBoost
       });
       let rawPos = planet.root.position.clone();
       if (renderFrameBlend > 1e-4) {
@@ -422,7 +428,7 @@ export function registerSimulationTick(opts: {
       const rawPos = planetRawPositions.get(name);
       if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
       planet.setTrailRenderOffset(originOffset);
-      if (name !== 'Moon' && name !== 'Phobos' && name !== 'Deimos' && name !== 'Io' && name !== 'Europa' && name !== 'Ganymede' && name !== 'Callisto' && !holdTrails && rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
+      if (name !== 'Moon' && name !== 'Phobos' && name !== 'Deimos' && name !== 'Io' && name !== 'Europa' && name !== 'Ganymede' && name !== 'Callisto' && !holdTrails && !motionFreeze && rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
     });
     if (holdTrails) {
       opts.sun.resetTrail?.();
@@ -430,7 +436,7 @@ export function registerSimulationTick(opts: {
       opts.state.pendingTrailFullResetFrames = pendingTrailResetFrames - 1;
       modeSwitchTrailHoldFrames = Math.max(0, modeSwitchTrailHoldFrames - 1);
     }
-    if (!holdTrails && seedTrailsAfterRelease) {
+    if (!holdTrails && !motionFreeze && seedTrailsAfterRelease) {
       opts.sun.pushTrailPoint(sunRenderRaw);
       opts.planets.forEach((planet, name) => {
         if (name === 'Moon') return;
@@ -668,7 +674,8 @@ export function registerSimulationTick(opts: {
 
     if (
       opts.cameraController.mode === 'global' &&
-      (opts.frameParams.mode === 'galactic' || opts.cameraParams.lockSunCenter)
+      (opts.frameParams.mode === 'galactic' || opts.cameraParams.lockSunCenter) &&
+      !(opts.engine as any).isCameraAnimating?.()
     ) {
       if ((opts.engine as any).getFollowTarget?.() !== opts.sun.mesh) opts.engine.setFollowTarget(opts.sun.mesh);
     } else if ((opts.engine as any).getFollowTarget?.()) {

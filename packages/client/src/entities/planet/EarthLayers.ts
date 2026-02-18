@@ -36,9 +36,12 @@ export class EarthLayers {
   private uAtmSunPower: any;
   private uAtmBackscatter: any;
   private uAtmThickness: any;
+  private uAtmHorizonGlow: any;
+  private uAtmHorizonColor: any;
   private cloudScale = 1;
   private shellSegments = 32;
   private enableClouds = false;
+  private landingCloudOpacity = 0.18;
 
   constructor(
     baseRadius: number,
@@ -77,10 +80,10 @@ export class EarthLayers {
       this.shellSegments,
       this.shellSegments,
     );
-    this.uCloudOpacity = uniform(0.0);
-    this.uCloudCoverage = uniform(0.7);
-    this.uCloudSoftness = uniform(0.05);
-    this.uCloudScale = uniform(29.0);
+    this.uCloudOpacity = uniform(0.18);
+    this.uCloudCoverage = uniform(0.88);
+    this.uCloudSoftness = uniform(0.012);
+    this.uCloudScale = uniform(40.0);
     this.uCloudColor = uniform(new THREE.Color(0xf4f8ff));
     const uvNode = uv();
     const p0 = uvNode.mul(this.uCloudScale).add(vec2(this.uCloudPhase, this.uCloudPhase.mul(0.37)));
@@ -101,24 +104,26 @@ export class EarthLayers {
     const d3 = abs(sin(p.x.mul(-3.47).add(p.y.mul(2.63)).add(1.78)));
     const detail = d1.mul(0.48).add(d2.mul(0.33)).add(d3.mul(0.19));
 
-    const localCoverage = this.uCloudCoverage.add(coarse.sub(0.5).mul(0.24));
-    const localSoftness = this.uCloudSoftness.add(detail.sub(0.5).mul(0.05));
+    const localCoverage = this.uCloudCoverage.add(coarse.sub(0.5).mul(0.12));
+    const localSoftness = this.uCloudSoftness;
     const maskLarge = smoothstep(
       localCoverage.sub(localSoftness),
       localCoverage.add(localSoftness),
       coarse
     );
-    const cloudMask = maskLarge.mul(0.9);
+    const cloudMask = maskLarge.mul(maskLarge).mul(maskLarge).mul(0.78);
 
     const N = normalWorld.normalize();
     const L = this.uCloudSunWorldPos.sub(positionWorld).normalize();
     const V = this.uCloudCameraWorldPos.sub(positionWorld).normalize();
     const ndotl = max(dot(N, L), 0.0);
     const ndotv = max(dot(N, V), 0.0);
+    // Suppress clouds on night side to avoid glowing clouds when landed in dark regions.
+    const sunMask = smoothstep(0.01, 0.24, ndotl);
     const rim = ndotv.mul(-1.0).add(1.0).pow(2.2);
-    const forwardScatter = max(dot(V, L), 0.0).pow(4.0).mul(0.22);
+    const forwardScatter = max(dot(V, L), 0.0).pow(4.0).mul(0.18).mul(sunMask);
     const thicknessShade = cloudMask.mul(0.28).add(0.72);
-    const lightTerm = ndotl.mul(0.78).add(0.18).add(rim.mul(0.22)).add(forwardScatter);
+    const lightTerm = ndotl.pow(0.62).mul(0.95).add(rim.mul(0.12)).add(forwardScatter);
     const litCloud = this.uCloudColor.mul(lightTerm).mul(thicknessShade);
 
     const cloudMat = new MeshBasicNodeMaterial();
@@ -144,6 +149,8 @@ export class EarthLayers {
     this.uAtmSunPower = uniform(0.95);
     this.uAtmBackscatter = uniform(0.22);
     this.uAtmThickness = uniform(0.38);
+    this.uAtmHorizonGlow = uniform(0.75);
+    this.uAtmHorizonColor = uniform(new THREE.Color(0xffb36a));
     this.uAtmStrength = uniform(THREE.MathUtils.clamp(baseStrength, 0.0, 0.8));
 
     const N = normalWorld.normalize();
@@ -152,17 +159,40 @@ export class EarthLayers {
     const ndotv = max(dot(N, V), 0.0);
     const rimBase = ndotv.mul(-1.0).add(1.0);
     const rim = rimBase.pow(this.uAtmRimPower);
-    const softHaze = smoothstep(0.0, 0.7, rimBase).mul(0.35);
+    const softHaze = smoothstep(0.0, 0.78, rimBase).mul(0.38);
     const sun = max(dot(N, L), 0.0);
     const sunTerm = sun.pow(this.uAtmSunPower);
     const vdotl = max(dot(V, L), 0.0);
     const backscatter = vdotl.pow(2.4).mul(this.uAtmBackscatter);
+    // Sunset/sunrise horizon glow: strongest near terminator and near horizon rim.
+    const sunSigned = dot(N, L);
+    // Start pre-dawn glow earlier while sun is still below horizon.
+    const preDawn = smoothstep(-0.42, -0.03, sunSigned);
+    const horizonPeak = max(abs(sunSigned.add(0.1).mul(1.25)).mul(-1.0).add(1.0), 0.0).pow(1.0);
+    const horizonView = smoothstep(0.08, 0.92, rimBase);
+    const horizonGlow = this.uAtmHorizonColor
+      .mul(horizonPeak)
+      .mul(horizonView)
+      .mul(preDawn.mul(0.85).add(0.15))
+      .mul(this.uAtmHorizonGlow);
     const thickness = smoothstep(0.02, 0.95, rimBase).mul(this.uAtmThickness).add(1.0);
+    const edgeSoftCut = smoothstep(0.97, 1.0, rimBase);
+    const farHaze = smoothstep(0.76, 0.98, rimBase).mul(0.12);
+
     const atm = uAtmColor
       .mul(rim.mul(sunTerm).add(softHaze).add(backscatter))
+      .add(horizonGlow)
+      .add(uAtmColor.mul(farHaze).mul(0.35))
       .mul(this.uAtmStrength)
       .mul(thickness);
-    const atmOpacity = rim.mul(0.92).add(softHaze.mul(0.62)).add(backscatter.mul(0.45));
+    const baseOpacity = rim
+      .mul(0.92)
+      .add(softHaze.mul(0.62))
+      .add(backscatter.mul(0.45))
+      .add(horizonPeak.mul(horizonView).mul(this.uAtmHorizonGlow).mul(0.65));
+    const atmOpacity = baseOpacity
+      .mul(edgeSoftCut.mul(-0.35).add(1.0))
+      .add(farHaze.mul(0.18));
 
     const atmMat = new MeshBasicNodeMaterial();
     (atmMat as any).colorNode = atm;
@@ -220,6 +250,8 @@ export class EarthLayers {
       this.shellSegments,
       this.shellSegments,
     );
+    this.cloudsMesh.visible = this.enableClouds && enabled;
+    this.uCloudOpacity.value = this.enableClouds && enabled ? this.landingCloudOpacity : 0.0;
   }
 
   updateSpin(surfaceSpinAngle: number) {
@@ -262,11 +294,13 @@ export class EarthLayers {
     backscatter?: number;
     thickness?: number;
     strength?: number;
+    horizonGlow?: number;
   }) {
     this.uAtmRimPower.value = THREE.MathUtils.clamp(preset?.rimPower ?? 2.4, 0.5, 5.0);
     this.uAtmSunPower.value = THREE.MathUtils.clamp(preset?.sunPower ?? 0.95, 0.2, 4.0);
     this.uAtmBackscatter.value = THREE.MathUtils.clamp(preset?.backscatter ?? 0.22, 0.0, 1.5);
     this.uAtmThickness.value = THREE.MathUtils.clamp(preset?.thickness ?? 0.38, 0.0, 2.0);
+    this.uAtmHorizonGlow.value = THREE.MathUtils.clamp(preset?.horizonGlow ?? 0.75, 0.0, 2.0);
     this.uAtmStrength.value = THREE.MathUtils.clamp(
       preset?.strength ?? this.uAtmStrength.value,
       0.0,

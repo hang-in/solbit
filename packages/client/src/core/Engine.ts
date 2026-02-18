@@ -48,6 +48,7 @@ export class Engine {
   private bloomRadius = 0.25;
   private selectiveSunThreshold = 2.2;
   private exposureController = new ExposureController();
+  private backgroundLayer: number | null = null;
 
   private constructor(container: HTMLElement) {
     this.container = container;
@@ -150,9 +151,16 @@ export class Engine {
       this.bloomRadius,
       this.selectiveSunBloom ? Math.max(this.bloomThreshold, this.selectiveSunThreshold) : this.bloomThreshold
     );
-    const outputNode = this.bloomEnabled ? this.scenePassNode.add(this.bloomNode) : this.scenePassNode;
+    const outputNode = this.buildPostProcessingOutputNode();
     this.postProcessing = new (PostProcessing as any)(this.renderer, outputNode);
     this.postProcessing.needsUpdate = true;
+  }
+
+  private buildPostProcessingOutputNode() {
+    if (!this.scenePassNode) return null;
+    return this.bloomEnabled
+      ? this.scenePassNode.add(this.bloomNode)
+      : this.scenePassNode;
   }
 
   start() {
@@ -186,8 +194,21 @@ export class Engine {
       if (this.controls?.enabled) this.controls.update();
       this.exposureController.update(Math.max(0, dt) / 1000);
       (this.renderer as any).toneMappingExposure = this.exposureController.getExposureMultiplier();
-      if (this.postProcessing) this.postProcessing.render();
-      else this.renderer.render(this.scene, this.camera);
+      if (this.backgroundLayer !== null) {
+        const prevMask = this.camera.layers.mask;
+        const prevAutoClear = this.renderer.autoClear;
+        this.camera.layers.disable(this.backgroundLayer);
+        if (this.postProcessing) this.postProcessing.render();
+        else this.renderer.render(this.scene, this.camera);
+        this.renderer.autoClear = false;
+        this.camera.layers.set(this.backgroundLayer);
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.autoClear = prevAutoClear;
+        this.camera.layers.mask = prevMask;
+      } else {
+        if (this.postProcessing) this.postProcessing.render();
+        else this.renderer.render(this.scene, this.camera);
+      }
       this.raf = requestAnimationFrame(loop);
     };
     this.lastTime = performance.now();
@@ -223,8 +244,15 @@ export class Engine {
     this.bloomNode.threshold.value = this.selectiveSunBloom
       ? Math.max(this.bloomThreshold, this.selectiveSunThreshold)
       : this.bloomThreshold;
-    this.postProcessing.outputNode = this.bloomEnabled ? this.scenePassNode.add(this.bloomNode) : this.scenePassNode;
+    this.postProcessing.outputNode = this.buildPostProcessingOutputNode();
     this.postProcessing.needsUpdate = true;
+  }
+  setBackgroundLayer(layer: number | null) {
+    if (layer === null || layer === undefined) {
+      this.backgroundLayer = null;
+      return;
+    }
+    this.backgroundLayer = Math.max(0, Math.min(30, Math.floor(layer)));
   }
 
   focusOn(pos: any, distance: number) {

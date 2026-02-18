@@ -9,6 +9,7 @@ export function createHudOverlay(opts: {
   onToggleSpeed: () => void;
   onToggleMode: () => void;
   onFit: () => void;
+  onDemoAction?: () => void;
 }) {
   const style = document.createElement('style');
   style.textContent = `
@@ -152,6 +153,36 @@ export function createHudOverlay(opts: {
   });
   modeRow.appendChild(modeLabel);
   modeRow.appendChild(modeBtn);
+
+  const demoRow = document.createElement('div');
+  demoRow.style.display = 'flex';
+  demoRow.style.alignItems = 'center';
+  demoRow.style.justifyContent = 'flex-end';
+  demoRow.style.gap = '8px';
+  const demoLabel = document.createElement('div');
+  demoLabel.textContent = 'DEMO';
+  demoLabel.style.color = 'rgba(190, 255, 210, 0.95)';
+  demoLabel.style.font = '700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
+  demoLabel.style.letterSpacing = '0.06em';
+
+  const demoBtn = document.createElement('button');
+  demoBtn.title = 'Run Demo Camera';
+  demoBtn.setAttribute('aria-label', 'Run Demo Camera');
+  demoBtn.style.width = '44px';
+  demoBtn.style.height = '44px';
+  demoBtn.style.border = '1px solid rgba(141, 255, 181, 0.65)';
+  demoBtn.style.borderRadius = '999px';
+  demoBtn.style.background = 'rgba(16, 84, 43, 0.84)';
+  demoBtn.style.color = '#ccffde';
+  demoBtn.style.font = '900 13px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
+  demoBtn.style.cursor = 'pointer';
+  demoBtn.textContent = '▶';
+  demoBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    opts.onDemoAction?.();
+  });
+  demoRow.appendChild(demoLabel);
+  demoRow.appendChild(demoBtn);
   const brandRow = document.createElement('div');
   brandRow.style.display = 'flex';
   brandRow.style.alignItems = 'center';
@@ -169,6 +200,7 @@ export function createHudOverlay(opts: {
 
   bottomStack.appendChild(speedRow);
   bottomStack.appendChild(modeRow);
+  bottomStack.appendChild(demoRow);
   bottomStack.appendChild(brandRow);
   opts.root.appendChild(bottomStack);
 
@@ -209,6 +241,23 @@ export function createHudOverlay(opts: {
     },
     setFps(value: number) {
       fpsBadge.textContent = `FPS ${Math.max(0, Math.floor(value || 0))}`;
-    }
+    },
+    setUiVisible(visible: boolean) {
+      panel.style.display = visible ? 'block' : 'none';
+      if (visible) {
+        bottomStack.style.display = 'grid';
+        speedRow.style.display = 'flex';
+        modeRow.style.display = 'flex';
+        demoRow.style.display = 'flex';
+        brandRow.style.display = 'flex';
+      } else {
+        // Keep branding visible during landing, hide control buttons only.
+        bottomStack.style.display = 'grid';
+        speedRow.style.display = 'none';
+        modeRow.style.display = 'none';
+        demoRow.style.display = 'none';
+        brandRow.style.display = 'flex';
+      }
+    },
   };
 }

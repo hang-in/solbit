@@ -7,7 +7,7 @@ export class InputController {
   private getPlanetMeshes: () => any[];
   private onPick: (hit: PickHit | null) => void;
   private onDoublePick: (hit: PickHit | null) => void;
-  private onWheel: () => void;
+  private onWheel: (ev: WheelEvent) => void;
   private onPointerDownBound: (ev: PointerEvent) => void;
   private onWheelBound: (ev: WheelEvent) => void;
   private lastPointerDownMs = 0;
@@ -21,7 +21,7 @@ export class InputController {
     getPlanetMeshes: () => any[];
     onPick: (hit: PickHit | null) => void;
     onDoublePick?: (hit: PickHit | null) => void;
-    onWheel: () => void;
+    onWheel: (ev: WheelEvent) => void;
   }) {
     this.canvas = opts.canvas;
     this.getCamera = opts.getCamera;
@@ -54,7 +54,7 @@ export class InputController {
       this.lastPointerX = ev.clientX;
       this.lastPointerY = ev.clientY;
     };
-    this.onWheelBound = () => this.onWheel();
+    this.onWheelBound = (ev) => this.onWheel(ev);
   }
 
   mount() {

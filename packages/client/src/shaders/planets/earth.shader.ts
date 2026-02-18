@@ -33,10 +33,17 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const uGrazingPower = uniform(2.1);
   const uTriDetailStrength = uniform(0.0);
   const uTriDetailFreq = uniform(2.3);
+  const uNightLightIntensity = uniform(0.75);
+  const uNormalMapStrength = uniform(0.28);
+  const uSpecularStrength = uniform(0.45);
   const uDebugBump = uniform(0.0);
   const uBaseColor = uniform(new THREE.Color(opts.albedoTint ?? 0xffffff));
   const uvNode = uv();
   const albedoTexNode = opts.albedoMap ? texture(opts.albedoMap, uvNode).rgb : vec3(1.0, 1.0, 1.0);
+  const nightTexNode = opts.nightMap ? texture(opts.nightMap, uvNode).rgb : vec3(0.0, 0.0, 0.0);
+  const normalTexNode = opts.normalMap ? texture(opts.normalMap, uvNode).rgb : vec3(0.5, 0.5, 1.0);
+  const roughnessTexNode = opts.roughnessMap ? texture(opts.roughnessMap, uvNode).rgb : vec3(0.72, 0.72, 0.72);
+  const specularTexNode = opts.specularMap ? texture(opts.specularMap, uvNode).rgb : vec3(0.35, 0.35, 0.35);
   const albedoNode = albedoTexNode.mul(uBaseColor).mul(uBaseColorScale);
   // Strong ocean brighten: detect blue-dominant regions and apply both gain + additive lift.
   const oceanSignal = albedoTexNode.b.sub(max(albedoTexNode.r, albedoTexNode.g));
@@ -63,7 +70,15 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const d2 = sin(dP.y.mul(2.07).sub(dP.z.mul(1.23)).add(dP.x.mul(1.11)));
   const d3 = sin(dP.z.mul(2.51).add(dP.x.mul(1.63)).sub(dP.y.mul(0.77)));
   const detailPerturb = vec3(d1, d2, d3).mul(0.035).mul(uDetailStrength);
-  const bumpedNormal = baseNormal.add(perturb).add(detailPerturb).normalize();
+  const pseudoNormalMap = normalTexNode.mul(2.0).sub(vec3(1.0, 1.0, 1.0));
+  const polarMask = smoothstep(0.72, 0.98, abs(baseNormal.y));
+  const polarNormalDamp = polarMask.mul(0.75).mul(-1.0).add(1.0);
+  const pseudoMapPerturb = vec3(
+    pseudoNormalMap.r.mul(0.65),
+    pseudoNormalMap.g.mul(0.65),
+    pseudoNormalMap.b.mul(0.45).sub(0.22)
+  ).mul(uNormalMapStrength).mul(polarNormalDamp);
+  const bumpedNormal = baseNormal.add(perturb).add(detailPerturb).add(pseudoMapPerturb).normalize();
 
   const triPos = positionWorld.mul(uTriDetailFreq);
   const w = vec3(abs(baseNormal.x), abs(baseNormal.y), abs(baseNormal.z));
@@ -81,8 +96,26 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const V = uCameraWorldPos.sub(positionWorld).normalize();
   const ndotl = max(dot(bumpedNormal, L), 0.0);
   const ndotv = max(dot(bumpedNormal, V), 0.0);
+  const roughness = roughnessTexNode.r.mul(0.75).add(0.12);
+  const specMaskRaw = specularTexNode.r;
+  // Keep specular tightly ocean-weighted and suppress bright land/ice highlights.
+  const oceanSpecMask = smoothstep(0.05, 0.22, oceanSignal);
+  const albedoLuma = dot(albedoTexNode, vec3(0.299, 0.587, 0.114));
+  const landMask = oceanMask.mul(-1.0).add(1.0);
+  const iceLandMask = smoothstep(0.62, 0.9, albedoLuma).mul(landMask);
+  const iceSpecDamp = iceLandMask.mul(0.92).mul(-1.0).add(1.0);
+  const specMask = specMaskRaw.mul(oceanSpecMask).mul(iceSpecDamp);
+  const H = L.add(V).normalize();
+  const ndoth = max(dot(bumpedNormal, H), 0.0);
+  const specPow = roughness.mul(-88.0).add(96.0);
+  const specular = ndoth.pow(specPow).mul(specMask).mul(uSpecularStrength).mul(ndotl);
   const grazing = ndotv.mul(-1.0).add(1.0).pow(uGrazingPower).mul(uGrazingStrength).add(1.0);
-  const litColor = earthAlbedo.mul(triFactor).mul(ndotl.add(uNightAmbient)).mul(uShadowAtten).mul(grazing);
+  const dayLit = earthAlbedo.mul(triFactor).mul(ndotl.add(uNightAmbient)).mul(uShadowAtten).mul(grazing);
+  const nightMask = smoothstep(0.03, 0.34, ndotl).mul(-1.0).add(1.0);
+  const nightGlow = nightTexNode.mul(uNightLightIntensity).mul(nightMask).mul(uShadowAtten);
+  const litColor = dayLit
+    .add(nightGlow)
+    .add(vec3(specular, specular, specular));
   const debugColor = vec3(ndotl);
   const bumpDebugColor = bumpedNormal.mul(0.5).add(vec3(0.5, 0.5, 0.5));
   const ndotlOrLit = litColor.mul(uDebugNdotl.mul(-1.0).add(1.0)).add(debugColor.mul(uDebugNdotl));
@@ -113,6 +146,9 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
       uGrazingPower,
       uTriDetailStrength,
       uTriDetailFreq,
+      uNightLightIntensity,
+      uNormalMapStrength,
+      uSpecularStrength,
       uDebugBump
     },
     setSunWorldPos: (pos: any) => {
@@ -165,6 +201,15 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
     },
     setTriDetailFreq: (v: number) => {
       uTriDetailFreq.value = THREE.MathUtils.clamp(v, 0.5, 10.0);
+    },
+    setNightLightIntensity: (v: number) => {
+      uNightLightIntensity.value = THREE.MathUtils.clamp(v, 0.0, 2.0);
+    },
+    setNormalMapStrength: (v: number) => {
+      uNormalMapStrength.value = THREE.MathUtils.clamp(v, 0.0, 1.2);
+    },
+    setSpecularStrength: (v: number) => {
+      uSpecularStrength.value = THREE.MathUtils.clamp(v, 0.0, 2.0);
     },
     setDebugBump: (enabled: boolean) => {
       uDebugBump.value = enabled ? 1.0 : 0.0;

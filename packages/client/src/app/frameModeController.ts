@@ -31,7 +31,7 @@ export function applyFrameModeCameraPose(params: {
   const pos =
     mode === "galactic"
       ? new THREE.Vector3(Math.sin(deg30), Math.cos(deg30), 0)
-          .multiplyScalar(landingRadius * 1.5)
+          .multiplyScalar(landingRadius * 3.0)
           .add(target)
       : new THREE.Vector3(0, -Math.cos(deg30), -Math.sin(deg30))
           .multiplyScalar(landingRadius)

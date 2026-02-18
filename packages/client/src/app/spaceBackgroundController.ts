@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { isMobileViewport } from './runtimeView.js';
 
+const BACKGROUND_LAYER = 29;
+
 export type SpaceBackgroundParams = {
   starsEnabled: boolean;
   starsBackEnabled: boolean;
@@ -278,6 +280,7 @@ function createCanvasBackground() {
 
 export function installSpaceBackground(engine: any): SpaceBackgroundController {
   const scene = engine.getScene();
+  const camera = engine.getCamera?.();
 
   const state: SpaceBackgroundParams = { ...DEFAULT_SPACE_BACKGROUND_PARAMS };
   const mobileViewport = isMobileViewport();
@@ -295,6 +298,24 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
   enforceMobileVisibilityProfile();
   const canvasBg = createCanvasBackground();
   scene.background = canvasBg.texture;
+  const bgGeo = new THREE.SphereGeometry(1, 36, 24);
+  const bgMat = new THREE.MeshBasicMaterial({
+    map: canvasBg.texture,
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: false,
+    transparent: false,
+    color: 0xffffff,
+  });
+  const bgMesh = new THREE.Mesh(bgGeo, bgMat);
+  bgMesh.frustumCulled = false;
+  bgMesh.renderOrder = -10000;
+  bgMesh.layers.set(BACKGROUND_LAYER);
+  bgMesh.visible = false;
+  scene.add(bgMesh);
+  engine.setBackgroundLayer?.(null);
 
   // Legacy-compatible state fields kept for existing GUI bindings.
   let renderMode: SpaceRenderMode = 'dome';
@@ -317,8 +338,8 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
     renderMode,
     layerView,
     frameMode,
-    meshMaterial: null,
-    meshVisible: false,
+    meshMaterial: bgMat.type,
+    meshVisible: bgMesh.visible,
     canvasDirty,
     canvasSize: { w: canvasBg.canvas.width, h: canvasBg.canvas.height },
   });
@@ -330,6 +351,11 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
   };
 
   engine.onTick((_dt: number, elapsed: number) => {
+    if (camera) {
+      bgMesh.position.copy(camera.position);
+      const r = Math.max(1000, (camera.far ?? 100000) * 0.85);
+      bgMesh.scale.setScalar(r);
+    }
     elapsedSec = elapsed * 0.001;
     const dt = Math.max(0, elapsedSec - prevElapsedSec);
     prevElapsedSec = elapsedSec;
@@ -434,7 +460,7 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
   }
 
   return {
-    mesh: null,
+    mesh: bgMesh,
     setParams,
     getParams: () => ({ ...state }),
     setRenderMode: (mode) => {

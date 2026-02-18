@@ -41,6 +41,7 @@ export function createRuntimeActions(params: {
   } = params;
 
   let speedPresetIndex = initialSpeedPresetIndex;
+  let lastClassicSpeedPresetIndex = initialSpeedPresetIndex;
   const INDEX_BY_SYMBOL = Object.fromEntries(
     SPEED_PRESETS.map((p, i) => [p.symbol, i]),
   ) as Record<"UL" | "L" | "M" | "H", number>;
@@ -68,12 +69,28 @@ export function createRuntimeActions(params: {
 
   function setFrameMode(mode: FrameMode): void {
     const prevMode = frameParams.mode;
+    if (mode === prevMode) return;
+
     frameParams.mode = mode;
     frameParams.modeLabel = mode;
     hud()?.setFrame(mode);
+
+    // Keep transition camera animation stable; follow is re-enabled by tick loop.
+    engine.setFollowTarget(null);
+
     if (mode === "galactic" && prevMode !== "galactic") {
+      if (isPresetAllowedForMode(speedPresetIndex, "cinematic")) {
+        lastClassicSpeedPresetIndex = speedPresetIndex;
+      }
       // Always enter galactic at M, regardless of previous classic speed.
       applySpeedPreset(INDEX_BY_SYMBOL.M);
+    } else if (mode === "cinematic" && prevMode === "galactic") {
+      // Restore previous classic speed when coming back from galactic.
+      if (isPresetAllowedForMode(lastClassicSpeedPresetIndex, "cinematic")) {
+        applySpeedPreset(lastClassicSpeedPresetIndex);
+      } else {
+        applySpeedPreset(getDefaultPresetIndexForMode(mode));
+      }
     } else if (!isPresetAllowedForMode(speedPresetIndex, mode)) {
       // Keep speed valid for the current frame mode constraints.
       applySpeedPreset(getDefaultPresetIndexForMode(mode));

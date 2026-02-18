@@ -122,17 +122,19 @@ export function createHud(params: {
   onToggleSpeed: () => void;
   onToggleMode: () => void;
   onFit: () => void;
+  onDemoAction?: () => void;
   rendererLabel: "webgpu" | "webgl";
   frameMode: "cinematic" | "galactic";
   speedPreset: any;
 }) {
-  const { root, onToggleSpeed, onToggleMode, onFit, rendererLabel, frameMode, speedPreset } =
+  const { root, onToggleSpeed, onToggleMode, onFit, onDemoAction, rendererLabel, frameMode, speedPreset } =
     params;
   const hud = createHudOverlay({
     root,
     onToggleSpeed,
     onToggleMode,
     onFit,
+    onDemoAction,
   });
   hud.setRenderer(rendererLabel);
   hud.setFrame(frameMode);
@@ -146,8 +148,9 @@ export function createInput(params: {
   planets: () => Map<string, any>;
   onPick: (hit: any) => void;
   onDoublePick?: (hit: any) => void;
+  onWheel?: (ev: WheelEvent) => void;
 }) {
-  const { engine, sun, planets, onPick, onDoublePick } = params;
+  const { engine, sun, planets, onPick, onDoublePick, onWheel } = params;
   const input = new InputController({
     canvas: engine.getRenderer().domElement as HTMLCanvasElement,
     getCamera: () => engine.getCamera(),
@@ -155,7 +158,7 @@ export function createInput(params: {
     getPlanetMeshes: () => Array.from(planets().values()).map((p) => p.mesh),
     onPick,
     onDoublePick,
-    onWheel: () => {},
+    onWheel: onWheel ?? (() => {}),
   });
   input.mount();
   return input;

@@ -8,41 +8,10 @@ import { createMarsMaterial } from '../shaders/planets/mars.shader.js';
 import { PlanetTrailController } from './planet/PlanetTrailController.js';
 import { EarthLayers } from './planet/EarthLayers.js';
 import { SaturnRings } from './planet/SaturnRings.js';
-
-const BASE_LANDING_QUALITY_PRESET = {
-  detailStrength: 0.0,
-  detailFreq: 8.0,
-  grazingStrength: 0.0,
-  grazingPower: 2.0,
-  triDetailStrength: 0.0,
-  triDetailFreq: 2.0,
-} as const;
-
-const LANDING_QUALITY_PRESET_BY_PLANET: Record<string, {
-  detailStrength: number;
-  detailFreq: number;
-  grazingStrength: number;
-  grazingPower: number;
-  triDetailStrength: number;
-  triDetailFreq: number;
-}> = {
-  Earth: {
-    detailStrength: 1.2,
-    detailFreq: 28.0,
-    grazingStrength: 0.45,
-    grazingPower: 2.2,
-    triDetailStrength: 0.32,
-    triDetailFreq: 2.5,
-  },
-  Mars: {
-    detailStrength: 1.1,
-    detailFreq: 20.0,
-    grazingStrength: 0.33,
-    grazingPower: 2.0,
-    triDetailStrength: 0.24,
-    triDetailFreq: 2.2,
-  },
-};
+import {
+  DEFAULT_PLANET_VISUAL_PRESET,
+  PLANET_VISUAL_PRESETS
+} from './planet/presets/index.js';
 
 export class Planet {
   root: any;
@@ -77,14 +46,22 @@ export class Planet {
   private bloomIsolation = false;
   private static textureLoader: any = null;
   private static albedoCache = new Map<string, any>();
+  private static linearCache = new Map<string, any>();
   private axisLine: any = null;
   private earthLayers: EarthLayers | null = null;
   private marsAtmosphere: EarthLayers | null = null;
+  private extraAtmosphere: EarthLayers | null = null;
   private saturnRings: SaturnRings | null = null;
   private lastTrailRaw: any = null;
   private lastTrailOut: any = null;
   private landingDetailEnabled = false;
+  private landingRotationScale = 1;
+  private sceneDefocus = 0;
   private sphereSegments = 32;
+
+  private getVisualPreset() {
+    return (PLANET_VISUAL_PRESETS as Record<string, any>)[this.name] ?? DEFAULT_PLANET_VISUAL_PRESET;
+  }
 
   constructor(name: string, elements: PlanetElements, radiusMeters: number, color: number, sceneScale = 1) {
     this.name = name;
@@ -107,14 +84,15 @@ export class Planet {
     this.root.add(this.tiltPivot);
     this.applyAxialTilt();
     this.createAxisLine();
+    const preset = this.getVisualPreset();
     if (this.name === 'Earth') {
       this.earthLayers = new EarthLayers(
         this.radius,
         (path: string) => this.getAlbedoTexture(path),
         {
-          atmosphereColor: 0x5f9fff,
+          atmosphereColor: preset.atmosphere.color,
           enableClouds: false,
-          baseAtmosphereStrength: 0.04,
+          baseAtmosphereStrength: preset.atmosphere.baseStrength,
         }
       );
       this.tiltPivot.add(this.earthLayers.root);
@@ -124,12 +102,24 @@ export class Planet {
         this.radius,
         (path: string) => this.getAlbedoTexture(path),
         {
-          atmosphereColor: 0xc77a5a,
+          atmosphereColor: preset.atmosphere.color,
           enableClouds: false,
-          baseAtmosphereStrength: 0.02,
+          baseAtmosphereStrength: preset.atmosphere.baseStrength,
         }
       );
       this.tiltPivot.add(this.marsAtmosphere.root);
+    }
+    if (this.name !== 'Earth' && this.name !== 'Mars' && preset.atmosphere.enabled) {
+      this.extraAtmosphere = new EarthLayers(
+        this.radius,
+        (path: string) => this.getAlbedoTexture(path),
+        {
+          atmosphereColor: preset.atmosphere.color,
+          enableClouds: false,
+          baseAtmosphereStrength: preset.atmosphere.baseStrength,
+        }
+      );
+      this.tiltPivot.add(this.extraAtmosphere.root);
     }
     if (this.name === 'Saturn') {
       this.saturnRings = new SaturnRings(this.radius);
@@ -207,6 +197,22 @@ export class Planet {
     return tex;
   }
 
+  private getLinearTexture(path: string) {
+    const hit = Planet.linearCache.get(path);
+    if (hit) return hit;
+    if (!Planet.textureLoader) Planet.textureLoader = new THREE.TextureLoader();
+    const tex = Planet.textureLoader.load(path);
+    if ((THREE as any).NoColorSpace) {
+      (tex as any).colorSpace = (THREE as any).NoColorSpace;
+    } else if ((THREE as any).LinearSRGBColorSpace) {
+      (tex as any).colorSpace = (THREE as any).LinearSRGBColorSpace;
+    }
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    Planet.linearCache.set(path, tex);
+    return tex;
+  }
+
   private createPlanetMaterial(name: string, color: number) {
     const sunDirection = new THREE.Vector3(0, 0, 1);
     const sunColor = new THREE.Color(0xffffff);
@@ -221,17 +227,20 @@ export class Planet {
       Uranus: '/textures/planets/uranus/albedo.jpg',
       Neptune: '/textures/planets/neptune/albedo.jpg'
     };
-    const albedoPathByPlanetHigh: Partial<Record<string, string>> = {
-      Earth: '/textures/planets/earth/albedo_4k.jpg',
-      Mars: '/textures/planets/mars/albedo_4k.jpg',
-    };
-    const albedoPath =
-      (this.landingDetailEnabled ? albedoPathByPlanetHigh[name] : undefined) ??
-      albedoPathByPlanet[name];
+    const landingHighAlbedo = this.getVisualPreset().landingHighAlbedo;
+    const albedoPath = (this.landingDetailEnabled ? landingHighAlbedo : undefined) ?? albedoPathByPlanet[name];
     const albedoMap = albedoPath ? this.getAlbedoTexture(albedoPath) : undefined;
     if (name === 'Earth') {
+      const nightMap = this.getAlbedoTexture('/textures/nasa/processed/earth_black_marble_2016_4k.jpg');
+      const normalMap = this.getLinearTexture('/textures/planets/earth/normal_2k.jpg');
+      const roughnessMap = this.getLinearTexture('/textures/planets/earth/roughness_2k.jpg');
+      const specularMap = this.getLinearTexture('/textures/planets/earth/specular_2k.jpg');
       return createEarthMaterial({
         albedoMap,
+        nightMap,
+        normalMap,
+        roughnessMap,
+        specularMap,
         sunDirection,
         sunColor,
         roughness: 0.92,
@@ -265,6 +274,7 @@ export class Planet {
     userData?.setDebugNdotl?.(Boolean((globalThis as any).__DEBUG_PLANET_NDOTL__));
     this.earthLayers?.setSunWorldPosition(sunWorldPos);
     this.marsAtmosphere?.setSunWorldPosition(sunWorldPos);
+    this.extraAtmosphere?.setSunWorldPosition(sunWorldPos);
     this.saturnRings?.setSunWorldPosition(sunWorldPos);
   }
 
@@ -278,6 +288,7 @@ export class Planet {
     userData?.setCameraWorldPos?.(cameraWorldPos);
     this.earthLayers?.setCameraWorldPosition(cameraWorldPos);
     this.marsAtmosphere?.setCameraWorldPosition(cameraWorldPos);
+    this.extraAtmosphere?.setCameraWorldPosition(cameraWorldPos);
     this.saturnRings?.setCameraWorldPosition(cameraWorldPos);
   }
 
@@ -353,6 +364,7 @@ export class Planet {
       );
       this.earthLayers?.updateRadius(this.radius);
       this.marsAtmosphere?.updateRadius(this.radius);
+      this.extraAtmosphere?.updateRadius(this.radius);
       this.saturnRings?.updateRadius(this.radius);
       this.updateAxisLineScale();
       this.lastSizeMultiplier = this.sizeMultiplier;
@@ -361,7 +373,8 @@ export class Planet {
   }
 
   setLandingSurfaceDetail(enabled: boolean) {
-    const wantsHigh = Boolean(enabled) && (this.name === 'Earth' || this.name === 'Mars');
+    const preset = this.getVisualPreset();
+    const wantsHigh = Boolean(enabled) && Boolean(preset.landingHighAlbedo);
     if (this.landingDetailEnabled === wantsHigh) return;
     this.landingDetailEnabled = wantsHigh;
     this.sphereSegments = wantsHigh ? 128 : 32;
@@ -374,58 +387,63 @@ export class Planet {
     );
     this.earthLayers?.updateRadius(this.radius);
     this.marsAtmosphere?.updateRadius(this.radius);
+    this.extraAtmosphere?.updateRadius(this.radius);
     this.saturnRings?.updateRadius(this.radius);
 
     const nextMaterial = this.createPlanetMaterial(this.name, this.baseColor);
     const prevMaterial = this.material;
     this.material = nextMaterial;
     this.mesh.material = nextMaterial;
+    this.applySceneDefocusToMaterial();
     prevMaterial?.dispose?.();
     this.earthLayers?.setLandingDetail(wantsHigh);
     this.earthLayers?.setLandingAtmosphereDetail(
       wantsHigh
-        ? {
-            rimPower: 2.9,
-            sunPower: 1.05,
-            backscatter: 0.32,
-            thickness: 0.52,
-            strength: 0.028,
-          }
-        : {
-            rimPower: 2.4,
-            sunPower: 0.95,
-            backscatter: 0.22,
-            thickness: 0.38,
-            strength: 0.02,
-        },
+        ? preset.atmosphere.landing
+        : preset.atmosphere.space,
     );
     this.marsAtmosphere?.setLandingDetail(wantsHigh);
     this.marsAtmosphere?.setLandingAtmosphereDetail(
       wantsHigh
-        ? {
-            rimPower: 2.5,
-            sunPower: 0.95,
-            backscatter: 0.18,
-            thickness: 0.28,
-            strength: 0.03,
-          }
-        : {
-            rimPower: 2.2,
-            sunPower: 0.88,
-            backscatter: 0.12,
-            thickness: 0.22,
-            strength: 0.02,
-          },
+        ? preset.atmosphere.landing
+        : preset.atmosphere.space,
+    );
+    this.extraAtmosphere?.setLandingDetail(wantsHigh);
+    this.extraAtmosphere?.setLandingAtmosphereDetail(
+      wantsHigh
+        ? preset.atmosphere.landing
+        : preset.atmosphere.space,
     );
     this.setLandingShaderDetail(wantsHigh);
   }
 
+  setLandingRotationScale(scale: number) {
+    this.landingRotationScale = THREE.MathUtils.clamp(scale, 0, 1);
+  }
+
+  private applySceneDefocusToMaterial() {
+    const mat: any = this.material as any;
+    if (!mat) return;
+    const k = THREE.MathUtils.clamp(this.sceneDefocus, 0, 1);
+    mat.transparent = k > 1e-4;
+    mat.opacity = THREE.MathUtils.lerp(1.0, 0.72, k);
+    const userData = mat.userData;
+    userData?.setBaseColorScale?.(THREE.MathUtils.lerp(1.0, 0.84, k));
+  }
+
+  setSceneDefocus(amount: number) {
+    const next = THREE.MathUtils.clamp(amount, 0, 1);
+    if (Math.abs(next - this.sceneDefocus) < 1e-4) return;
+    this.sceneDefocus = next;
+    this.applySceneDefocusToMaterial();
+  }
+
   setLandingShaderDetail(enabled: boolean) {
     const userData = (this.material as any)?.userData;
-    const active = Boolean(enabled) && (this.name === 'Earth' || this.name === 'Mars');
+    const active = Boolean(enabled);
     const preset = active
-      ? LANDING_QUALITY_PRESET_BY_PLANET[this.name]
-      : BASE_LANDING_QUALITY_PRESET;
+      ? this.getVisualPreset().landingShader
+      : DEFAULT_PLANET_VISUAL_PRESET.landingShader;
     if (!userData) return;
     userData?.setDetailStrength?.(preset.detailStrength);
     userData?.setDetailFreq?.(preset.detailFreq);
@@ -433,6 +451,10 @@ export class Planet {
     userData?.setGrazingPower?.(preset.grazingPower);
     userData?.setTriDetailStrength?.(preset.triDetailStrength);
     userData?.setTriDetailFreq?.(preset.triDetailFreq);
+    if (this.name === 'Earth') {
+      // Landing view is close to surface; keep city-light bloom subtle to avoid glowing ground.
+      userData?.setNightLightIntensity?.(active ? 0.14 : 0.7);
+    }
   }
 
   updateAtTime(
@@ -498,6 +520,7 @@ export class Planet {
         (epochMs * 2 * Math.PI) /
         (periodH * 3600 * 1000) *
         this.rotationMult *
+        this.landingRotationScale *
         Math.sign(this.elements.rotationPeriod ?? 1);
       const twoPi = Math.PI * 2;
       const wrappedAngle = ((signedAngle % twoPi) + twoPi) % twoPi;
@@ -641,6 +664,7 @@ export class Planet {
     this.mesh.scale.setScalar(THREE.MathUtils.clamp(this.currentVisualScale, 0.55, 2500));
     this.earthLayers?.updateVisualScale(this.mesh.scale.x);
     this.marsAtmosphere?.updateVisualScale(this.mesh.scale.x);
+    this.extraAtmosphere?.updateVisualScale(this.mesh.scale.x);
     this.saturnRings?.updateVisualScale(this.mesh.scale.x);
     this.updateAxisLineScale();
     if (this.material) {

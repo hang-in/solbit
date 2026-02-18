@@ -112,6 +112,7 @@ export function startSyncAndSimulation(params: {
   cameraController: any;
   getFocusBodyRenderRadius: (bodyName: string) => number;
   onUnfocus: () => void;
+  isMotionFreezeActive?: () => boolean;
 }) {
   const {
     engine,
@@ -130,6 +131,7 @@ export function startSyncAndSimulation(params: {
     cameraController,
     getFocusBodyRenderRadius,
     onUnfocus,
+    isMotionFreezeActive,
   } = params;
 
   const sync = new SolarSync(
@@ -160,6 +162,7 @@ export function startSyncAndSimulation(params: {
     cameraController,
     getFocusBodyRenderRadius,
     onUnfocus,
+    isMotionFreezeActive,
   });
 
   return { sync };
