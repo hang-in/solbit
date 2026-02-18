@@ -98,6 +98,7 @@ download "https://space.jpl.nasa.gov/tmaps/pix/jup4vss2.jpg" "$BASE_DIR/callisto
 
 # Earth Blue Marble 3600x1800
 download "https://neo.gsfc.nasa.gov/servlet/RenderData?cs=rgb&format=JPEG&height=1800&si=526308&width=3600" "$BASE_DIR/earth/albedo.jpg"
+download "https://neo.gsfc.nasa.gov/archive/rgb/GEBCO_BATHY/GEBCO_BATHY_2002.PNG" "$BASE_DIR/earth/bathymetry_2002.png"
 
 # Mars USGS quick map
 download "https://astrogeology.usgs.gov/ckan/dataset/dfdc2242-52dc-4126-bc89-03af8253ae79/resource/0d7b31dc-0b2e-4ca6-89dc-e3c1404c0232/download/mars_viking_clrmosaic_global_1024.jpg" "$BASE_DIR/mars/albedo.jpg"

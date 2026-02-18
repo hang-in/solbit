@@ -77,7 +77,8 @@ export function setupSunShaderGui(opts: {
   load();
   apply();
   save();
-  window.addEventListener('beforeunload', save);
+  const onBeforeUnload = () => save();
+  window.addEventListener('beforeunload', onBeforeUnload);
 
   const sunShaderFolder = (opts.pane as any).addFolder({ title: 'Sun Shader', expanded: false }) as any;
   const sunPresetFolder = (sunShaderFolder as any).addFolder({ title: 'Preset', expanded: false }) as any;
@@ -128,6 +129,13 @@ export function setupSunShaderGui(opts: {
     options: { final: 0, noise: 1, temperature: 2, 'corona alpha only': 3, 'rim mask only': 4, 'displacement grayscale': 5 }
   }).on('change', (ev: any) => { opts.sun.setShaderParams({ debugMode: ev.value }); save(); });
 
-  return { sunParams, bloomParams, apply, load, save };
+  return {
+    sunParams,
+    bloomParams,
+    apply,
+    load,
+    save,
+    dispose: () => window.removeEventListener('beforeunload', onBeforeUnload),
+  };
 }
 

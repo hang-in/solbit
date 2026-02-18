@@ -263,6 +263,93 @@ export class Planet {
   private createPlanetMaterial(name: string, color: number) {
     const sunDirection = new THREE.Vector3(0, 0, 1);
     const sunColor = new THREE.Color(0xffffff);
+    const gasGiantBodies = new Set(['Jupiter', 'Saturn', 'Uranus', 'Neptune']);
+    const satelliteBodies = new Set([
+      'Moon',
+      'Phobos',
+      'Deimos',
+      'Io',
+      'Europa',
+      'Ganymede',
+      'Callisto',
+      'Charon'
+    ]);
+    const satelliteReliefByBody: Record<
+      string,
+      {
+        heightStrength: number;
+        detailStrength: number;
+        detailFreq: number;
+        triDetailStrength: number;
+        triDetailFreq: number;
+        grazingStrength: number;
+        grazingPower: number;
+      }
+    > = {
+      Phobos: {
+        heightStrength: 1.58,
+        detailStrength: 1.36,
+        detailFreq: 11.8,
+        triDetailStrength: 0.7,
+        triDetailFreq: 1.84,
+        grazingStrength: 0.058,
+        grazingPower: 2.62
+      },
+      Deimos: {
+        heightStrength: 1.18,
+        detailStrength: 1.04,
+        detailFreq: 10.4,
+        triDetailStrength: 0.48,
+        triDetailFreq: 1.64,
+        grazingStrength: 0.04,
+        grazingPower: 2.4
+      },
+      Io: {
+        heightStrength: 0.96,
+        detailStrength: 0.82,
+        detailFreq: 9.2,
+        triDetailStrength: 0.32,
+        triDetailFreq: 1.45,
+        grazingStrength: 0.028,
+        grazingPower: 2.15
+      },
+      Europa: {
+        heightStrength: 0.36,
+        detailStrength: 0.3,
+        detailFreq: 6.2,
+        triDetailStrength: 0.1,
+        triDetailFreq: 1.05,
+        grazingStrength: 0.01,
+        grazingPower: 1.78
+      },
+      Ganymede: {
+        heightStrength: 1.06,
+        detailStrength: 0.9,
+        detailFreq: 9.8,
+        triDetailStrength: 0.38,
+        triDetailFreq: 1.5,
+        grazingStrength: 0.032,
+        grazingPower: 2.2
+      },
+      Callisto: {
+        heightStrength: 1.52,
+        detailStrength: 1.34,
+        detailFreq: 11.4,
+        triDetailStrength: 0.69,
+        triDetailFreq: 1.82,
+        grazingStrength: 0.056,
+        grazingPower: 2.58
+      },
+      Charon: {
+        heightStrength: 1.14,
+        detailStrength: 1.0,
+        detailFreq: 10.2,
+        triDetailStrength: 0.44,
+        triDetailFreq: 1.58,
+        grazingStrength: 0.038,
+        grazingPower: 2.35
+      }
+    };
     const albedoPathByPlanet: Record<string, string> = {
       Moon: '/textures/planets/moon/albedo.jpg',
       Phobos: '/textures/planets/phobos/albedo.jpg',
@@ -285,17 +372,69 @@ export class Planet {
     const landingHighAlbedo = this.getVisualPreset().landingHighAlbedo;
     const albedoPath = (this.landingDetailEnabled ? landingHighAlbedo : undefined) ?? albedoPathByPlanet[name];
     const albedoMap = albedoPath ? this.getAlbedoTexture(albedoPath) : undefined;
+    const reliefByBody = gasGiantBodies.has(name)
+      ? {
+          heightStrength: 0.18,
+          detailStrength: 0.16,
+          detailFreq: 6.4,
+          triDetailStrength: 0.05,
+          triDetailFreq: 1.0,
+          grazingStrength: 0.01,
+          grazingPower: 1.7
+        }
+      : satelliteBodies.has(name)
+        ? satelliteReliefByBody[name] ?? {
+            heightStrength: 1.15,
+            detailStrength: 1.02,
+            detailFreq: 10.6,
+            triDetailStrength: 0.44,
+            triDetailFreq: 1.55,
+            grazingStrength: 0.04,
+            grazingPower: 2.35
+          }
+        : {
+            heightStrength: 0.72,
+            detailStrength: 0.62,
+            detailFreq: 8.6,
+            triDetailStrength: 0.22,
+            triDetailFreq: 1.3,
+            grazingStrength: 0.02,
+            grazingPower: 2.0
+          };
+    if (name === 'Moon') {
+      const moonMorphologyMap = this.getLinearTexture(
+        '/textures/nasa/raw/usgs_landing/selected/moon_lro_lroc_wac_global_morphology_mosaic_100m__moon_lro_lroc-wac_mosaic_global_1024.jpg',
+      );
+      return createGenericPlanetMaterial({
+        albedoMap,
+        heightMap: moonMorphologyMap,
+        heightStrength: 1.42,
+        sunDirection,
+        sunColor,
+        roughness: 1.0,
+        metalness: 0.0,
+        albedoTint: 0xffffff,
+        detailStrength: 1.2,
+        detailFreq: 10.5,
+        triDetailStrength: 0.56,
+        triDetailFreq: 1.55,
+        grazingStrength: 0.04,
+        grazingPower: 2.4
+      });
+    }
     if (name === 'Earth') {
       const nightMap = this.getAlbedoTexture('/textures/nasa/processed/earth_black_marble_2016_4k.jpg');
       const normalMap = this.getLinearTexture('/textures/planets/earth/normal_2k.jpg');
       const roughnessMap = this.getLinearTexture('/textures/planets/earth/roughness_2k.jpg');
       const specularMap = this.getLinearTexture('/textures/planets/earth/specular_2k.jpg');
+      const bathymetryMap = this.getLinearTexture('/textures/planets/earth/bathymetry_2002.png');
       return createEarthMaterial({
         albedoMap,
         nightMap,
         normalMap,
         roughnessMap,
         specularMap,
+        bathymetryMap,
         sunDirection,
         sunColor,
         roughness: 0.92,
@@ -306,20 +445,36 @@ export class Planet {
     if (name === 'Mars') {
       return createMarsMaterial({
         albedoMap,
+        heightMap: albedoMap,
+        heightStrength: 0.92,
         sunDirection,
         sunColor,
         roughness: 0.96,
         metalness: 0.0,
-        albedoTint: 0xffffff
+        albedoTint: 0xffffff,
+        detailStrength: 0.8,
+        detailFreq: 9.8,
+        triDetailStrength: 0.3,
+        triDetailFreq: 1.4,
+        grazingStrength: 0.03,
+        grazingPower: 2.2
       });
     }
     return createGenericPlanetMaterial({
       albedoMap,
+      heightMap: albedoMap,
+      heightStrength: reliefByBody.heightStrength,
       sunDirection,
       sunColor,
       roughness: 1.0,
       metalness: 0.0,
-      albedoTint: albedoMap ? 0xffffff : color
+      albedoTint: albedoMap ? 0xffffff : color,
+      detailStrength: reliefByBody.detailStrength,
+      detailFreq: reliefByBody.detailFreq,
+      triDetailStrength: reliefByBody.triDetailStrength,
+      triDetailFreq: reliefByBody.triDetailFreq,
+      grazingStrength: reliefByBody.grazingStrength,
+      grazingPower: reliefByBody.grazingPower
     });
   }
 

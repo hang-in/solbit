@@ -23,18 +23,19 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const uNightAmbient = uniform(0.05);
   const uShadowAtten = uniform(1.0);
   const uOceanBoost = uniform(1.2);
+  const uOceanShallow = uniform(new THREE.Color(0x2fa9ff));
   const uOceanTint = uniform(new THREE.Color(0x0063ff));
   const uOceanDeep = uniform(new THREE.Color(0x14127e));
-  const uBumpStrength = uniform(1.0);
+  const uBumpStrength = uniform(1.25);
   const uBumpFreq = uniform(5.0);
-  const uDetailStrength = uniform(0.0);
+  const uDetailStrength = uniform(0.2);
   const uDetailFreq = uniform(18.0);
   const uGrazingStrength = uniform(0.0);
   const uGrazingPower = uniform(2.1);
   const uTriDetailStrength = uniform(0.0);
   const uTriDetailFreq = uniform(2.3);
   const uNightLightIntensity = uniform(0.75);
-  const uNormalMapStrength = uniform(0.28);
+  const uNormalMapStrength = uniform(0.5);
   const uSpecularStrength = uniform(0.45);
   const uDebugBump = uniform(0.0);
   const uBaseColor = uniform(new THREE.Color(opts.albedoTint ?? 0xffffff));
@@ -44,19 +45,28 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const normalTexNode = opts.normalMap ? texture(opts.normalMap, uvNode).rgb : vec3(0.5, 0.5, 1.0);
   const roughnessTexNode = opts.roughnessMap ? texture(opts.roughnessMap, uvNode).rgb : vec3(0.72, 0.72, 0.72);
   const specularTexNode = opts.specularMap ? texture(opts.specularMap, uvNode).rgb : vec3(0.35, 0.35, 0.35);
+  const bathymetryTexNode = opts.bathymetryMap ? texture(opts.bathymetryMap, uvNode).rgb : albedoTexNode;
   const albedoNode = albedoTexNode.mul(uBaseColor).mul(uBaseColorScale);
   // Strong ocean brighten: detect blue-dominant regions and apply both gain + additive lift.
   const oceanSignal = albedoTexNode.b.sub(max(albedoTexNode.r, albedoTexNode.g));
-  const oceanMask = smoothstep(-0.04, 0.12, oceanSignal);
-  const oceanGain = vec3(1.06, 1.14, 1.42);
-  const oceanAdd = uOceanTint.mul(0.12).add(uOceanDeep.mul(0.24));
+  const oceanMask = smoothstep(-0.01, 0.1, oceanSignal);
+  const landMask = oceanMask.mul(-1.0).add(1.0);
+  const bathymetryLuma = dot(bathymetryTexNode, vec3(0.299, 0.587, 0.114));
+  const oceanDepthRaw = smoothstep(0.12, 0.78, bathymetryLuma).mul(-1.0).add(1.0);
+  const oceanDepthFactor = oceanDepthRaw.pow(1.35).mul(oceanMask);
+  const oceanShallowFactor = oceanMask.mul(oceanDepthFactor.mul(-1.0).add(1.0));
+  const oceanGain = vec3(1.08, 1.18, 1.5);
+  const oceanTintDynamic = uOceanShallow
+    .mul(oceanShallowFactor.mul(0.62))
+    .add(uOceanTint.mul(oceanMask.mul(0.18)))
+    .add(uOceanDeep.mul(oceanDepthFactor.mul(0.92)));
   const earthAlbedo = albedoNode
     .mul(
       vec3(1.0, 1.0, 1.0).add(
         oceanGain.sub(vec3(1.0, 1.0, 1.0)).mul(oceanMask).mul(uOceanBoost)
       )
     )
-    .add(oceanAdd.mul(oceanMask).mul(uOceanBoost));
+    .add(oceanTintDynamic.mul(uOceanBoost));
 
   const baseNormal = normalWorld.normalize();
   // World-space (normal-space) pseudo 3D noise: seam-free and less spiral than UV sampling.
@@ -64,12 +74,13 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const n1 = sin(p.x.mul(1.27).add(p.y.mul(0.73)).add(p.z.mul(0.41)));
   const n2 = sin(p.y.mul(1.11).sub(p.z.mul(0.67)).add(p.x.mul(0.59)));
   const n3 = sin(p.z.mul(1.43).add(p.x.mul(0.83)).sub(p.y.mul(0.37)));
-  const perturb = vec3(n1, n2, n3).mul(0.12).mul(uBumpStrength);
+  const landReliefBoost = landMask.mul(0.95).add(0.45);
+  const perturb = vec3(n1, n2, n3).mul(0.12).mul(uBumpStrength).mul(landReliefBoost);
   const dP = baseNormal.mul(uDetailFreq);
   const d1 = sin(dP.x.mul(2.31).add(dP.y.mul(1.47)).add(dP.z.mul(0.93)));
   const d2 = sin(dP.y.mul(2.07).sub(dP.z.mul(1.23)).add(dP.x.mul(1.11)));
   const d3 = sin(dP.z.mul(2.51).add(dP.x.mul(1.63)).sub(dP.y.mul(0.77)));
-  const detailPerturb = vec3(d1, d2, d3).mul(0.035).mul(uDetailStrength);
+  const detailPerturb = vec3(d1, d2, d3).mul(0.035).mul(uDetailStrength).mul(landReliefBoost);
   const pseudoNormalMap = normalTexNode.mul(2.0).sub(vec3(1.0, 1.0, 1.0));
   const polarMask = smoothstep(0.72, 0.98, abs(baseNormal.y));
   const polarNormalDamp = polarMask.mul(0.75).mul(-1.0).add(1.0);
@@ -77,7 +88,7 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
     pseudoNormalMap.r.mul(0.65),
     pseudoNormalMap.g.mul(0.65),
     pseudoNormalMap.b.mul(0.45).sub(0.22)
-  ).mul(uNormalMapStrength).mul(polarNormalDamp);
+  ).mul(uNormalMapStrength).mul(polarNormalDamp).mul(landReliefBoost);
   const bumpedNormal = baseNormal.add(perturb).add(detailPerturb).add(pseudoMapPerturb).normalize();
 
   const triPos = positionWorld.mul(uTriDetailFreq);
@@ -96,12 +107,15 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
   const V = uCameraWorldPos.sub(positionWorld).normalize();
   const ndotl = max(dot(bumpedNormal, L), 0.0);
   const ndotv = max(dot(bumpedNormal, V), 0.0);
-  const roughness = roughnessTexNode.r.mul(0.75).add(0.12);
+  const roughness = roughnessTexNode.r
+    .mul(0.72)
+    .add(0.12)
+    .add(oceanDepthFactor.mul(0.12))
+    .sub(oceanShallowFactor.mul(0.06));
   const specMaskRaw = specularTexNode.r;
   // Keep specular tightly ocean-weighted and suppress bright land/ice highlights.
   const oceanSpecMask = smoothstep(0.05, 0.22, oceanSignal);
   const albedoLuma = dot(albedoTexNode, vec3(0.299, 0.587, 0.114));
-  const landMask = oceanMask.mul(-1.0).add(1.0);
   const iceLandMask = smoothstep(0.62, 0.9, albedoLuma).mul(landMask);
   const iceSpecDamp = iceLandMask.mul(0.92).mul(-1.0).add(1.0);
   const specMask = specMaskRaw.mul(oceanSpecMask).mul(iceSpecDamp);
@@ -136,6 +150,7 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
       uNightAmbient,
       uShadowAtten,
       uOceanBoost,
+      uOceanShallow,
       uOceanTint,
       uOceanDeep,
       uBumpStrength,
@@ -174,6 +189,9 @@ export function createEarthMaterial(opts: PlanetShaderOpts) {
     },
     setOceanTint: (color: any) => {
       uOceanTint.value.set(color);
+    },
+    setOceanShallow: (color: any) => {
+      uOceanShallow.value.set(color);
     },
     setOceanDeep: (color: any) => {
       uOceanDeep.value.set(color);

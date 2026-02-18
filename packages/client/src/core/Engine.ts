@@ -49,6 +49,7 @@ export class Engine {
   private selectiveSunThreshold = 2.2;
   private exposureController = new ExposureController();
   private backgroundLayer: number | null = null;
+  private onResizeBound = () => this.resize();
 
   private constructor(container: HTMLElement) {
     this.container = container;
@@ -86,7 +87,7 @@ export class Engine {
       this.setupPostProcessing();
       console.log('[Engine] setupPostProcessing completed');
 
-      window.addEventListener('resize', () => this.resize());
+      window.addEventListener('resize', this.onResizeBound);
       console.log('[Engine] init fully completed');
     } catch (e) {
       console.error('[Engine] CRITICAL INIT ERROR:', e);
@@ -314,6 +315,17 @@ export class Engine {
       this.followOffset = (this.camera as any).position.clone().sub(obj.position.clone());
     } else {
       this.followOffset = null;
+    }
+  }
+
+  dispose() {
+    this.stop();
+    window.removeEventListener('resize', this.onResizeBound);
+    this.controls?.dispose?.();
+    this.postProcessing?.dispose?.();
+    this.renderer?.dispose?.();
+    if (this.renderer?.domElement?.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
     }
   }
 }

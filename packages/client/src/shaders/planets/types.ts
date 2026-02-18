@@ -4,6 +4,15 @@ export type PlanetShaderOpts = {
   normalMap?: any;
   roughnessMap?: any;
   specularMap?: any;
+  bathymetryMap?: any;
+  heightMap?: any;
+  heightStrength?: number;
+  detailStrength?: number;
+  detailFreq?: number;
+  triDetailStrength?: number;
+  triDetailFreq?: number;
+  grazingStrength?: number;
+  grazingPower?: number;
   sunDirection: any;
   sunColor: any;
   roughness: number;

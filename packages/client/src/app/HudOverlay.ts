@@ -97,10 +97,11 @@ export function createHudOverlay(opts: {
   logo.style.justifySelf = 'end';
   logo.textContent = 'O';
   logo.style.cursor = 'pointer';
-  logo.addEventListener('click', (ev) => {
+  const onLogoClick = (ev: MouseEvent) => {
     ev.stopPropagation();
     opts.onFit();
-  });
+  };
+  logo.addEventListener('click', onLogoClick);
 
   const speedRow = document.createElement('div');
   speedRow.style.display = 'flex';
@@ -125,10 +126,11 @@ export function createHudOverlay(opts: {
   speedBtn.style.font = '800 12px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
   speedBtn.style.cursor = 'pointer';
   speedBtn.textContent = 'L';
-  speedBtn.addEventListener('click', (ev) => {
+  const onSpeedClick = (ev: MouseEvent) => {
     ev.stopPropagation();
     opts.onToggleSpeed();
-  });
+  };
+  speedBtn.addEventListener('click', onSpeedClick);
   speedRow.appendChild(speedLabel);
   speedRow.appendChild(speedBtn);
 
@@ -155,10 +157,11 @@ export function createHudOverlay(opts: {
   modeBtn.style.font = '800 14px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
   modeBtn.style.cursor = 'pointer';
   modeBtn.textContent = 'C';
-  modeBtn.addEventListener('click', (ev) => {
+  const onModeClick = (ev: MouseEvent) => {
     ev.stopPropagation();
     opts.onToggleMode();
-  });
+  };
+  modeBtn.addEventListener('click', onModeClick);
   modeRow.appendChild(modeLabel);
   modeRow.appendChild(modeBtn);
 
@@ -251,6 +254,19 @@ export function createHudOverlay(opts: {
         modeRow.style.display = 'none';
         brandRow.style.display = 'flex';
       }
+    },
+    dispose() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', applySimClockLayout);
+      }
+      logo.removeEventListener('click', onLogoClick);
+      speedBtn.removeEventListener('click', onSpeedClick);
+      modeBtn.removeEventListener('click', onModeClick);
+      bottomStack.remove();
+      simClockBadge.remove();
+      fpsBadge.remove();
+      panel.remove();
+      style.remove();
     },
   };
 }

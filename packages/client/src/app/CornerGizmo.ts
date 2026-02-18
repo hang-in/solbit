@@ -59,7 +59,7 @@ export function installCornerGizmoOverlay(opts: {
     /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(
       navigator.userAgent ?? ''
     );
-  if (coarse || narrow || touch || uaMobile) return;
+  if (coarse || narrow || touch || uaMobile) return () => {};
 
   const host = document.createElement('div');
   host.style.position = 'fixed';
@@ -80,8 +80,7 @@ export function installCornerGizmoOverlay(opts: {
   try {
     renderer = new WebGLRenderer({ antialias: true, alpha: true });
   } catch {
-    installDomFallback(opts);
-    return;
+    return installDomFallback(opts);
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(104, 104, false);
@@ -165,6 +164,7 @@ export function installCornerGizmoOverlay(opts: {
   let dragTarget = new THREE.Vector3();
   let dragRadius = 0;
   let disposed = false;
+  let rafId = 0;
 
   function resetHoverVisual(target: any) {
     if (!target) return;
@@ -260,7 +260,7 @@ export function installCornerGizmoOverlay(opts: {
 
   function animate() {
     if (disposed) return;
-    requestAnimationFrame(animate);
+    rafId = requestAnimationFrame(animate);
 
     const mainCam = opts.getCamera?.();
     if (mainCam?.quaternion) gizmoRoot.quaternion.copy(mainCam.quaternion).invert();
@@ -279,12 +279,42 @@ export function installCornerGizmoOverlay(opts: {
   }
   animate();
 
-  window.addEventListener('resize', () => {
+  const onResize = () => {
     if (disposed) return;
     renderer.setSize(104, 104, false);
     camera.aspect = 1;
     camera.updateProjectionMatrix();
-  });
+  };
+  window.addEventListener('resize', onResize);
+
+  const disposeMaterial = (mat: any) => {
+    if (!mat) return;
+    if (Array.isArray(mat)) {
+      mat.forEach(disposeMaterial);
+      return;
+    }
+    const map = (mat as any).map;
+    map?.dispose?.();
+    mat.dispose?.();
+  };
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    window.removeEventListener('resize', onResize);
+    renderer.domElement.removeEventListener('pointermove', onPointerMove);
+    renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+    renderer.domElement.removeEventListener('pointerup', onPointerUp);
+    renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+    renderer.domElement.removeEventListener('click', onClick);
+    scene.traverse((obj: any) => {
+      obj.geometry?.dispose?.();
+      disposeMaterial(obj.material);
+    });
+    renderer.dispose?.();
+    host.remove();
+  };
 }
 
 function createAxisLabelSprite(label: string, color: string) {
@@ -354,6 +384,7 @@ function installDomFallback(opts: {
     { label: '+X', color: '#ff6b6b', axis: new THREE.Vector3(1, 0, 0), pos: [2, 1] }
   ];
 
+  const listeners: Array<{ el: HTMLButtonElement; fn: (ev: MouseEvent) => void }> = [];
   for (const cell of cells) {
     const btn = document.createElement('button');
     btn.textContent = cell.label;
@@ -366,13 +397,19 @@ function installDomFallback(opts: {
     btn.style.font = '700 12px/1 sans-serif';
     btn.style.cursor = 'pointer';
     btn.style.padding = '0';
-    btn.addEventListener('click', (ev) => {
+    const onClick = (ev: MouseEvent) => {
       ev.stopPropagation();
       opts.onFocusAxis(cell.axis);
-    });
+    };
+    btn.addEventListener('click', onClick);
+    listeners.push({ el: btn, fn: onClick });
     host.appendChild(btn);
   }
   opts.root.appendChild(host);
+  return () => {
+    listeners.forEach(({ el, fn }) => el.removeEventListener('click', fn));
+    host.remove();
+  };
 }
 
 function facesMaterials(options = DEFAULT_OPTIONS) {

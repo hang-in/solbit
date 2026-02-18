@@ -96,11 +96,11 @@ export function setupCornerGizmoIfDesktop(params: {
   root: HTMLElement;
   engine: any;
   sun: any;
-}): void {
+}): () => void {
   const { enabled, root, engine, sun } = params;
-  if (!enabled) return;
+  if (!enabled) return () => {};
 
-  installCornerGizmoOverlay({
+  return installCornerGizmoOverlay({
     root,
     getCamera: () => engine.getCamera(),
     getControls: () => (engine as any).getControls?.(),
