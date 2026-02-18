@@ -330,6 +330,11 @@ runtimeActions = createRuntimeActions({
   initialSpeedPresetIndex: initialClampedSpeedPresetIndex,
   onFrameModeChange: (mode) => {
     spaceBackground.setFrameMode(mode);
+    if (mode === "galactic") {
+      applyMobileGalacticRoll(850 + 24);
+    } else {
+      resetMobileCameraUp();
+    }
   },
 });
 
@@ -557,11 +562,50 @@ function requestFirstPersonPointerLock() {
     });
 }
 
+function applyMobileGalacticRoll(delayMs = 0) {
+  if (!isMobileViewport()) return;
+  const run = () => {
+    if (frameParams.mode !== "galactic") return;
+    const cam: any = engine.getCamera();
+    const controls: any = (engine as any).getControls?.();
+    const lookTarget =
+      controls?.target?.clone?.() ?? GALACTIC_SPACE_VIEW_OVERRIDE.target.clone();
+    const forward = lookTarget.clone().sub(cam.position);
+    if (forward.lengthSq() < 1e-8) return;
+    forward.normalize();
+    const rolledUp = new THREE.Vector3(0, 1, 0)
+      .applyAxisAngle(forward, -Math.PI / 2)
+      .normalize();
+    cam.up.copy(rolledUp);
+    if (controls?.object?.up?.copy) controls.object.up.copy(rolledUp);
+    cam.lookAt(lookTarget);
+    controls?.update?.();
+  };
+  if (delayMs > 0) {
+    window.setTimeout(run, delayMs);
+    return;
+  }
+  run();
+}
+
+function resetMobileCameraUp() {
+  if (!isMobileViewport()) return;
+  const cam: any = engine.getCamera();
+  const controls: any = (engine as any).getControls?.();
+  cam.up.set(0, 1, 0);
+  if (controls?.object?.up?.set) controls.object.up.set(0, 1, 0);
+  const lookTarget = controls?.target?.clone?.();
+  if (lookTarget) cam.lookAt(lookTarget);
+  controls?.update?.();
+}
+
 function fitSolarSystem() {
   restoreSpeedAfterFocusAutoSlow();
+  const fitDurationMs = 850;
   const { pos, target } = getDefaultSpaceViewPose();
   engine.setFollowTarget(null);
-  (engine as any).animateCameraTo(pos, target, 850);
+  (engine as any).animateCameraTo(pos, target, fitDurationMs);
+  applyMobileGalacticRoll(fitDurationMs + 24);
 }
 
 function getDefaultSpaceViewPose() {
@@ -1136,7 +1180,6 @@ createInput({
   sun,
   planets: () => planets,
   onPick: (hit) => {
-    if (isMobileViewport() && hit?.type === "planet") return;
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
     if (frameParams.mode === "galactic") return;
     if (!hit) return;
@@ -1157,7 +1200,6 @@ createInput({
     }
   },
   onDoublePick: (hit) => {
-    if (isMobileViewport() && hit?.type === "planet") return;
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
     if (!hit) return;
     if (hit.type === "planet" && hit.name) {

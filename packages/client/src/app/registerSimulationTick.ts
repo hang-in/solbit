@@ -68,6 +68,7 @@ const BINARY_HIGH_SPEED_RATIO_BOOST = 2.5;
 const M_SPEED_ORBIT_BOOST_REFERENCE = 0.5;
 const H_SPEED_THRESHOLD = 2.0;
 const UH_SPEED_THRESHOLD = 4.0;
+const MOBILE_LOW_FPS_THRESHOLD = 60;
 const OUTER_PLANET_NAMES = new Set(['Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Pluto']);
 const GALACTIC_OUTER_COMPRESS_FROM_JUPITER = new Set(['Saturn', 'Uranus', 'Neptune']);
 const GALACTIC_OUTER_SPACING_FROM_JUPITER_SCALE = 0.5;
@@ -97,6 +98,14 @@ export function registerSimulationTick(opts: {
   onFollowTargetUpdate?: () => void;
   onRenderShaderPanel?: () => void;
 }) {
+  const isMobileViewport = (() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+    const narrow = window.innerWidth <= 900;
+    const touch = (navigator as any)?.maxTouchPoints > 0;
+    const uaMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    return coarse || narrow || touch || uaMobile;
+  })();
   let visualEpochMs = opts.state.syncedTime;
   let frames = 0;
   let acc = 0;
@@ -264,6 +273,11 @@ export function registerSimulationTick(opts: {
     }
 
     const isClassicHighSpeed = opts.frameParams.mode === 'cinematic' && effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD;
+    const sampledFps = Math.max(0, Number(opts.state.fps ?? 0));
+    const lowFpsMobileTrailStabilize =
+      isMobileViewport &&
+      sampledFps > 0 &&
+      sampledFps < MOBILE_LOW_FPS_THRESHOLD;
     const highSpeedCurvatureBoost =
       effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD
         ? (opts.frameParams.mode === 'cinematic' ? 0.58 : 0.62)
@@ -720,6 +734,11 @@ export function registerSimulationTick(opts: {
           maxSubSteps = Math.max(maxSubSteps, 24);
           thresholdScale = Math.min(thresholdScale, 0.4);
         }
+        if (lowFpsMobileTrailStabilize) {
+          // Mobile low-FPS: oversample to avoid frame-time dependent zig-zag artifacts.
+          maxSubSteps = Math.max(maxSubSteps, 36);
+          thresholdScale = Math.min(thresholdScale, 0.28);
+        }
         const effectiveThreshold = threshold * thresholdScale;
         const inModeWarmupWindow = performance.now() < trailModeWarmupUntilMs;
         const isBinaryBody = BINARY_PLUTO_SYSTEM.has(name);
@@ -733,6 +752,7 @@ export function registerSimulationTick(opts: {
             );
             const useRenderedPathSubstep =
               isBinaryBody ||
+              lowFpsMobileTrailStabilize ||
               opts.frameParams.mode === 'galactic' ||
               (isClassicHighSpeed && INNER_PLANET_NAMES.has(name));
             if (useRenderedPathSubstep) {
@@ -759,11 +779,17 @@ export function registerSimulationTick(opts: {
         const forceImmediateForUltra =
           opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD;
         const forceImmediateForBinary = isBinaryBody && effectiveOrbitSpeedBoost >= 1;
+        const forceImmediateForLowFpsMobile =
+          lowFpsMobileTrailStabilize && effectiveOrbitSpeedBoost >= 0.5;
         planet.pushTrailPoint(
           rawPos,
           sunRenderRaw,
           effectiveOrbitSpeedBoost,
-          isClassicHighSpeedInner || inModeWarmupWindow || forceImmediateForBinary || forceImmediateForUltra,
+          isClassicHighSpeedInner ||
+          inModeWarmupWindow ||
+          forceImmediateForBinary ||
+          forceImmediateForUltra ||
+          forceImmediateForLowFpsMobile,
         );
         prevPlanetTrailRawPositions.set(name, rawPos.clone());
       }
