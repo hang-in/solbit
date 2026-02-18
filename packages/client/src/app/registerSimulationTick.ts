@@ -64,6 +64,7 @@ const CALLISTO_TO_EARTH_MOON_RATIO = 2.15;
 const MOON_VISUAL_ORBIT_SCALE = 0.224;
 const MARS_SATELLITE_VISUAL_ORBIT_SCALE = 0.02;
 const JUPITER_SATELLITE_VISUAL_ORBIT_SCALE = 0.028;
+const BINARY_HIGH_SPEED_RATIO_BOOST = 2.5;
 const M_SPEED_ORBIT_BOOST_REFERENCE = 0.5;
 const OUTER_PLANET_NAMES = new Set(['Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Pluto']);
 const GALACTIC_OUTER_COMPRESS_FROM_JUPITER = new Set(['Saturn', 'Uranus', 'Neptune']);
@@ -533,8 +534,21 @@ export function registerSimulationTick(opts: {
     const charonBody = opts.planets.get('Charon');
     if (plutoBody && charonBody) {
       const binaryMeta = (plutoBody as any).binaryMeta as any;
+      const lockMode = binaryMeta?.lockMode === 'charonOnly' ? 'charonOnly' : 'mutual';
       const orbitProfileBoost = motionFreeze ? 0 : opts.getPlanetOrbitBoost('Pluto', effectiveOrbitSpeedBoost);
       const spinOrbitBoost = getOuterPlanetSpinOrbitBoost('Pluto', orbitProfileBoost);
+      const plutoOrbitMult = effectiveOrbitVisibilityBoost * orbitProfileBoost;
+      const jupiterSatelliteRatio = (() => {
+        if (effectiveOrbitSpeedBoost <= 1e-6) return 0;
+        if (!isHighSpeedPreset) return JUPITER_SATELLITE_VISUAL_ORBIT_SCALE;
+        const capped =
+          Math.min(M_SPEED_ORBIT_BOOST_REFERENCE * 0.85, effectiveOrbitSpeedBoost * 0.2);
+        return (
+          (capped / effectiveOrbitSpeedBoost) *
+          JUPITER_SATELLITE_VISUAL_ORBIT_SCALE *
+          BINARY_HIGH_SPEED_RATIO_BOOST
+        );
+      })();
       // 1) Place barycenter on Pluto's heliocentric orbit.
       plutoBody.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
@@ -542,10 +556,14 @@ export function registerSimulationTick(opts: {
         orbitProfileBoost,
         orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier('Pluto', opts.cineParams.distanceScaleFactor),
         rotationMult:
-          effectiveOrbitVisibilityBoost *
-          spinOrbitBoost *
-          PLANET_ROTATION_SCALE *
-          effectiveRotationSpeedBoost
+          lockMode === 'mutual'
+            ? 0
+            : (
+              effectiveOrbitVisibilityBoost *
+              spinOrbitBoost *
+              PLANET_ROTATION_SCALE *
+              effectiveRotationSpeedBoost
+            )
       });
       charonBody.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
@@ -567,7 +585,13 @@ export function registerSimulationTick(opts: {
         binaryDistanceScale;
       const primaryRadius = binaryRenderDistance * (secondaryMassRatio / (1 + secondaryMassRatio));
       const secondaryRadius = binaryRenderDistance - primaryRadius;
-      const phase = ((visualEpochMs * 0.001) * (Math.PI * 2 / binaryPeriodSec)) + phaseOffset;
+      // Match Pluto-Charon cycles-per-Pluto-solar-orbit to the same cinematic ratio
+      // used by Jupiter satellites (actual:current mapping).
+      const phaseRate =
+        (Math.PI * 2 / binaryPeriodSec) *
+        plutoOrbitMult *
+        jupiterSatelliteRatio;
+      const phase = (visualEpochMs * 0.001) * phaseRate + phaseOffset;
       const tiltRad = Number(binaryMeta?.planeTiltRad ?? 0);
       const binaryAxis = new THREE.Vector3(Math.cos(phase), 0, Math.sin(phase));
       if (Math.abs(tiltRad) > 1e-6) {
@@ -586,8 +610,13 @@ export function registerSimulationTick(opts: {
       planetRawPositions.set('Pluto', plutoRaw);
       planetRawPositions.set('Charon', charonRaw);
 
-      // Keep Charon tidally locked to Pluto, but let Pluto keep its own axial spin.
+      // Binary lock behavior:
+      // - mutual: both bodies keep facing each other
+      // - charonOnly: only Charon is locked to Pluto
       charonBody.setTidalLockTarget?.(plutoRaw);
+      if (lockMode === 'mutual') {
+        plutoBody.setTidalLockTarget?.(charonRaw);
+      }
 
       // Optional debug helper (non-physical rendered marker).
       const barycenterHelper = binaryMeta?.barycenterHelper;
@@ -642,11 +671,12 @@ export function registerSimulationTick(opts: {
         }
         if (BINARY_PLUTO_SYSTEM.has(name)) {
           // Binary pair: allocate denser sub-steps so helix/wobble trail stays continuous.
-          maxSubSteps = Math.max(maxSubSteps, 18);
-          thresholdScale = Math.min(thresholdScale, 0.55);
+          maxSubSteps = Math.max(maxSubSteps, 24);
+          thresholdScale = Math.min(thresholdScale, 0.4);
         }
         const effectiveThreshold = threshold * thresholdScale;
         const inModeWarmupWindow = performance.now() < trailModeWarmupUntilMs;
+        const isBinaryBody = BINARY_PLUTO_SYSTEM.has(name);
         if (prevRaw) {
           const travelDist = rawPos.distanceTo(prevRaw);
           if (!inSubstepStabilizeWindow && !inModeWarmupWindow && travelDist > effectiveThreshold) {
@@ -656,6 +686,7 @@ export function registerSimulationTick(opts: {
               maxSubSteps,
             );
             const useRenderedPathSubstep =
+              isBinaryBody ||
               opts.frameParams.mode === 'galactic' ||
               (isClassicHighSpeed && INNER_PLANET_NAMES.has(name));
             if (useRenderedPathSubstep) {
@@ -679,11 +710,12 @@ export function registerSimulationTick(opts: {
         }
         const isClassicHighSpeedInner =
           isClassicHighSpeed && INNER_PLANET_NAMES.has(name);
+        const forceImmediateForBinary = isBinaryBody && effectiveOrbitSpeedBoost >= 1;
         planet.pushTrailPoint(
           rawPos,
           sunRenderRaw,
           effectiveOrbitSpeedBoost,
-          isClassicHighSpeedInner || inModeWarmupWindow,
+          isClassicHighSpeedInner || inModeWarmupWindow || forceImmediateForBinary,
         );
         prevPlanetTrailRawPositions.set(name, rawPos.clone());
       }

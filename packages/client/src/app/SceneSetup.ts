@@ -25,6 +25,7 @@ export async function loadPlanets(opts: {
   enableTrail: boolean;
   scene: any;
   plutoCharonDistanceScale?: number;
+  plutoCharonLockMode?: 'charonOnly' | 'mutual';
   enableBinaryDebugHelper?: boolean;
 }) {
   const DEG2RAD = Math.PI / 180;
@@ -109,6 +110,8 @@ export async function loadPlanets(opts: {
     axialTilt: 0
   };
   const plutoCharonDistanceScale = Math.max(0.1, Number(opts.plutoCharonDistanceScale ?? 1.25));
+  const plutoCharonLockMode =
+    opts.plutoCharonLockMode === 'charonOnly' ? 'charonOnly' : 'mutual';
   const planets = new Map<string, Planet>();
   const planetMeta = new Map<string, { colorHex: string; radiusKm: number }>();
   const base = (import.meta as any).env?.VITE_SOLAR_SERVER || ((import.meta as any).env.PROD ? '' : 'http://localhost:3001');
@@ -241,6 +244,7 @@ export async function loadPlanets(opts: {
         planets.set('Charon', charon);
         planetMeta.set('Charon', { colorHex: '#9a9188', radiusKm: Math.max(1, Math.round(charonRadius / 1000)) });
         opts.addToScene(charon.root);
+        if (opts.enableTrail) charon.enableTrail(opts.scene, opts.getAdaptiveTrailLength('Charon'));
 
         let barycenterHelper: any = null;
         if (Boolean(opts.enableBinaryDebugHelper)) {
@@ -275,6 +279,7 @@ export async function loadPlanets(opts: {
           orbitalPeriodSec: CHARON_ELEMENTS.period,
           secondaryMassRatio: 0.1217,
           distanceScale: plutoCharonDistanceScale,
+          lockMode: plutoCharonLockMode,
           planeTiltRad: Number((pluto as any).elements?.i ?? 0),
           phaseOffsetRad: 0,
           barycenterHelper
