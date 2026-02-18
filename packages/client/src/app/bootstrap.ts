@@ -1,6 +1,10 @@
 import { SolarSync } from "../hooks/useSolarSync.js";
 import { loadPlanets } from "./SceneSetup.js";
 import { registerSimulationTick } from "./registerSimulationTick.js";
+import {
+  getPlanetTrailLengthByMode,
+  getSunTrailLengthByMode,
+} from "./trailLengthPolicy.js";
 
 export async function loadPlanetsAndInitScene(params: {
   engine: any;
@@ -9,19 +13,9 @@ export async function loadPlanetsAndInitScene(params: {
   frameParams: any;
   timeParams: any;
   bloomIsolation: boolean;
-  galacticTrailScaleOverride: Record<string, number>;
-  getAdaptiveTrailLength: (
-    name: string,
-    baseLength: number,
-    speedBoost: number,
-    options?: { trailScaleOverride?: Record<string, number> },
-  ) => number;
   getGalacticTrailLengthFactor: (orbitSpeedBoost: number) => number;
 }) {
-  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
-  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
+  const PLUTO_CHARON_DISTANCE_SCALE = 2.5;
   const {
     engine,
     sun,
@@ -29,44 +23,25 @@ export async function loadPlanetsAndInitScene(params: {
     frameParams,
     timeParams,
     bloomIsolation,
-    galacticTrailScaleOverride,
-    getAdaptiveTrailLength,
     getGalacticTrailLengthFactor,
   } = params;
-  const galacticTrailScaleOverrideForSpeed =
-    timeParams.orbitSpeedBoost >= 0.35 && timeParams.orbitSpeedBoost < 1
-      ? {
-          ...galacticTrailScaleOverride,
-          Mercury: 4,
-          Venus: 4,
-          Earth: 4,
-          Mars: 4,
-        }
-      : galacticTrailScaleOverride;
-
   const planetsResult = await loadPlanets({
     sceneScale: engine.getSceneScale(),
     sizeCompressionPower: cineParams.sizeCompressionPower,
     bloomIsolation: Boolean(bloomIsolation),
     addToScene: (obj: any) => engine.add(obj),
     getAdaptiveTrailLength: (name: string) =>
-      getAdaptiveTrailLength(
+      getPlanetTrailLengthByMode({
+        mode: frameParams.mode,
         name,
-        frameParams.mode === "galactic"
-          ? cineParams.trailLength *
-              getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost) *
-              getGalacticPlanetTrailModeMult(timeParams.orbitSpeedBoost)
-          : cineParams.trailLength,
-        timeParams.orbitSpeedBoost,
-        {
-          trailScaleOverride:
-            frameParams.mode === "galactic"
-              ? galacticTrailScaleOverrideForSpeed
-              : undefined,
-        },
-      ),
+        trailLength: cineParams.trailLength,
+        orbitSpeedBoost: timeParams.orbitSpeedBoost,
+        getGalacticTrailLengthFactor,
+      }),
     enableTrail: Boolean(cineParams.trail),
     scene: engine.getScene(),
+    plutoCharonDistanceScale: PLUTO_CHARON_DISTANCE_SCALE,
+    enableBinaryDebugHelper: Boolean((globalThis as any).__DEBUG_BINARY_BARYCENTER__),
   });
 
   const planets = planetsResult.planets;
@@ -77,15 +52,14 @@ export async function loadPlanetsAndInitScene(params: {
   });
 
   if (cineParams.trail) {
-    const initialTrailLength =
-      frameParams.mode === "galactic"
-        ? cineParams.trailLength *
-          getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost) *
-          getGalacticSunTrailModeMult(timeParams.orbitSpeedBoost)
-        : cineParams.trailLength;
     sun.enableTrail(
       engine.getScene(),
-      Math.max(64, Math.floor(initialTrailLength)),
+      getSunTrailLengthByMode({
+        mode: frameParams.mode,
+        trailLength: cineParams.trailLength,
+        orbitSpeedBoost: timeParams.orbitSpeedBoost,
+        getGalacticTrailLengthFactor,
+      }),
     );
   }
 

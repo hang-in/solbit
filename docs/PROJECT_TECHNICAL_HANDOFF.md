@@ -134,8 +134,10 @@ pnpm --filter @solbit/client dev
 5. `registerSimulationTick()`에서 매 프레임:
    - 시뮬레이션 시각 `visualEpochMs` 갱신
    - sun update
-   - planets update
-   - moon earth-relative update + tidal lock
+   - planets update (Pass 1)
+   - Moon earth-relative update + tidal lock (Pass 2)
+   - Phobos/Deimos mars-relative update + tidal lock (Pass 3)
+   - Io/Europa/Ganymede/Callisto jupiter-relative update + tidal lock (Pass 4)
    - 조명용 sun/camera 좌표를 각 행성에 전달
    - trail 업데이트
 6. Engine 루프가 exposure 업데이트 후 postprocessing render
@@ -172,15 +174,16 @@ pnpm --filter @solbit/client dev
 
 핵심 위치: `packages/client/src/app/registerSimulationTick.ts`
 
-- `commonOrbitBoost = orbitVisibilityBoost * orbitSpeedBoost`
-- 기본 행성 파라미터:
-  - `rotationMult = baseVisualRotation * commonOrbitBoost * PLANET_ROTATION_SCALE`
-  - `PLANET_ROTATION_SCALE = 0.1`
+- 기본 스핀 감속 상수:
+  - `PLANET_ROTATION_SCALE = 0.03`
+- 일반 행성의 실제 전달식(요약):
+  - `rotationMult = orbitVisibilityBoost * spinOrbitBoost * PLANET_ROTATION_SCALE * rotationSpeedBoost`
+  - `spinOrbitBoost`는 `getPlanetOrbitBoost(name, orbitSpeedBoost)` 기반이며, 고속 프리셋에서 외행성은 추가 압축
 
 즉:
 
-- 공전 가속이 커지면 자전도 동일 체인으로 같이 빨라짐
-- 비율 유지 + 전체 자전은 1/10 감속된 시각화
+- 공전 가속 체인을 자전에도 연결하되, 가독성을 위해 별도 압축(특히 외행성/H 이상) 적용
+- 기존 문서 기준보다 자전 표현은 더 느리게(0.03 계수) 유지
 
 Moon 예외:
 
@@ -270,6 +273,58 @@ frame mode 영향:
 
 - `galactic` 전환 시 trail hard reset
 - galactic에서 외행성 trail scale override 사용
+
+### 9.3 Galactic 모드 길이 계산식 (현재 코드 기준)
+
+핵심 파일:
+
+- `packages/client/src/app/trailController.ts`
+- `packages/client/src/app/visualMath.ts`
+
+입력 상수:
+
+- `cineParams.trailLength = 320`
+- speed preset: `M=0.8`, `H=3.0`
+
+Sun 길이:
+
+- `sunLen = max(64, floor(320 * getGalacticTrailLengthFactor(speed) * sunModeMult * 2))`
+- `sunModeMult`: `M(0.35~1)=5`, 그 외 `1` (trailController runtime 기준)
+
+행성 길이:
+
+- `getAdaptiveTrailLength(name, ..., speed, { trailScaleOverride })`
+- `arcLen = 2π * orbitRadius * orbitCoverage * modeScale`
+- `points = floor(arcLen * pointsPerUnit)`
+- 최종 clamp: `max(256, min(6000, points))`
+- `modeScale = baseModeScale * speedCompensation`
+- `speedCompensation = min(1, max(0.15, 0.8 / speed))`
+- galactic override:
+  - 기본: `Saturn/Uranus/Neptune = 12`
+  - 추가(M 전용): `Mercury/Venus/Earth/Mars = 4`
+
+Galactic 모드 계산 결과:
+
+- M (speed=0.8)
+  - Sun: `96`
+  - Mercury: `1710`
+  - Venus: `2623`
+  - Earth: `3524`
+  - Mars: `4976`
+  - Jupiter: `1653`
+  - Saturn: `6000` (상한)
+  - Uranus: `6000` (상한)
+  - Neptune: `6000` (상한)
+- H (speed=3.0)
+  - Sun: `64` (하한)
+  - Mercury: `256` (하한)
+  - Venus: `256` (하한)
+  - Earth: `256` (하한)
+  - Mars: `331`
+  - Jupiter: `440`
+  - Saturn: `6000` (상한)
+  - Uranus: `6000` (상한)
+  - Neptune: `6000` (상한)
 
 ---
 
@@ -449,7 +504,7 @@ Redis:
 
 - 기본 frame mode: cinematic
 - 기본 속도 프리셋: `0.2` (L)
-- 자전 감속: `PLANET_ROTATION_SCALE = 0.1`
+- 자전 감속: `PLANET_ROTATION_SCALE = 0.03`
 - Moon:
   - Earth-relative orbit
   - tidal lock 강제

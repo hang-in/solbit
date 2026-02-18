@@ -49,6 +49,7 @@ export class PlanetTrailController {
     (mat as any).opacityNode = attribute('trailAlpha', 'float');
     this.line = new THREE.Line(this.geom, mat);
     this.line.frustumCulled = false;
+    this.line.visible = false;
     scene.add(this.line);
     this.count = 0;
   }
@@ -82,6 +83,7 @@ export class PlanetTrailController {
     this.alpha.fill(0);
     this.count = 0;
     this.geom.setDrawRange(0, 0);
+    if (this.line) this.line.visible = false;
     (this.geom.attributes as any).trailAlpha.needsUpdate = true;
     (this.geom.attributes as any).position.needsUpdate = true;
   }
@@ -111,6 +113,7 @@ export class PlanetTrailController {
       this.alpha[i] = THREE.MathUtils.clamp(base * headTaper, 0.06, 0.82);
     }
     this.geom.setDrawRange(0, drawCount);
+    if (this.line) this.line.visible = drawCount >= 2;
     (this.geom.attributes as any).trailAlpha.needsUpdate = true;
     (this.geom.attributes as any).position.needsUpdate = true;
   }

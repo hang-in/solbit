@@ -8,6 +8,8 @@ export const PLANET_VISUAL_RATIO: Record<string, number> = {
   Phobos: 0.158,
   Deimos: 0.145,
   Moon: 0.22,
+  Charon: 0.17,
+  Pluto: 0.4,
   Mercury: 0.75,
   Venus: 0.98,
   Earth: 1.0,
@@ -22,6 +24,8 @@ export const PHYSICAL_RADII_METERS: Record<string, number> = {
   Phobos: 11_267,
   Deimos: 6_200,
   Moon: 1.7374e6,
+  Charon: 606_000,
+  Pluto: 1.1883e6,
   Mercury: 2.439e6,
   Venus: 6.052e6,
   Earth: 6.371e6,
@@ -37,6 +41,8 @@ const ORBIT_SPEED_RATIO: Record<string, number> = {
   Phobos: 1.0,
   Deimos: 1.0,
   Moon: 1.0,
+  Charon: 1.0,
+  Pluto: 0.56,
   Mercury: 1.15,
   Venus: 1.05,
   Earth: 1.0,
@@ -62,6 +68,8 @@ const PLANET_RENDER_ORBIT_RADIUS: Record<string, number> = {
   Phobos: 190,
   Deimos: 230,
   Moon: 220,
+  Charon: 2500,
+  Pluto: 2600,
   Mercury: 180,
   Venus: 290,
   Earth: 410,
@@ -72,20 +80,45 @@ const PLANET_RENDER_ORBIT_RADIUS: Record<string, number> = {
   Neptune: 2200
 };
 
-const PLANET_TRAIL_LENGTH_SCALE: Record<string, number> = {
-  Phobos: 0.2,
-  Deimos: 0.2,
-  Moon: 0.32,
-  Mercury: 0.45,
-  Venus: 0.6,
-  Earth: 0.75,
-  Mars: 0.9,
-  Jupiter: 7.2,
-  Saturn: 19.6,
-  Uranus: 198,
-  Neptune: 608,
-  Pluto: 608
+type PlanetTrailProfile = {
+  // target trail length as portion of full orbital circumference
+  orbitCoverage: number;
+  // point density for converting arc length -> polyline point budget
+  pointsPerUnit: number;
+  // sub-step trigger threshold = max(renderRadius * factor, minDistance)
+  substepThresholdRadiusFactor: number;
+  minSubstepDistance: number;
+  maxSubSteps: number;
 };
+
+const DEFAULT_TRAIL_PROFILE: PlanetTrailProfile = {
+  orbitCoverage: 0.9,
+  pointsPerUnit: 0.36,
+  substepThresholdRadiusFactor: 0.5,
+  minSubstepDistance: 0.1,
+  maxSubSteps: 10,
+};
+
+export const PLANET_TRAIL_PROFILES: Record<string, PlanetTrailProfile> = {
+  Mercury: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.42, substepThresholdRadiusFactor: 0.4, minSubstepDistance: 0.08 },
+  Venus: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.4, substepThresholdRadiusFactor: 0.4, minSubstepDistance: 0.08 },
+  Earth: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.38, substepThresholdRadiusFactor: 0.38, minSubstepDistance: 0.08 },
+  Mars: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.4, substepThresholdRadiusFactor: 0.34, minSubstepDistance: 0.08 },
+  Jupiter: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.34, substepThresholdRadiusFactor: 0.28, minSubstepDistance: 0.08 },
+  Saturn: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.34, substepThresholdRadiusFactor: 0.24, minSubstepDistance: 0.08 },
+  Uranus: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.32, substepThresholdRadiusFactor: 0.22, minSubstepDistance: 0.08 },
+  Neptune: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.3, substepThresholdRadiusFactor: 0.2, minSubstepDistance: 0.08 },
+  Pluto: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.28, substepThresholdRadiusFactor: 0.18, minSubstepDistance: 0.08 },
+  Charon: { ...DEFAULT_TRAIL_PROFILE, pointsPerUnit: 0.4, substepThresholdRadiusFactor: 0.2, minSubstepDistance: 0.06 },
+};
+
+export function getRenderOrbitRadius(name: string) {
+  return PLANET_RENDER_ORBIT_RADIUS[name];
+}
+
+export function getTrailSamplingProfile(name: string): PlanetTrailProfile {
+  return PLANET_TRAIL_PROFILES[name] ?? DEFAULT_TRAIL_PROFILE;
+}
 
 const ORBIT_RATIO_EXP = 0.22;
 
@@ -130,30 +163,47 @@ export function getAdaptiveTrailLength(
   orbitSpeedBoost: number,
   opts?: {
     trailScaleOverride?: Record<string, number>;
+    orbitCoverageOverride?: number;
+    speedCompensationOverride?: number;
+    maxPointsCap?: number | null;
   }
 ) {
-  const moonGalacticOverride = name === 'Moon' && opts?.trailScaleOverride?.Moon !== undefined;
-  const speed = getOrbitRatioNormalized(name) * (PLANET_ORBIT_SPEED_SCALE[name] ?? 1);
-  const speedSafe = Math.max(0.05, speed);
-  const slowLongFactor = Math.pow(1 / speedSafe, 0.9);
-  const bodyWeight = opts?.trailScaleOverride?.[name] ?? PLANET_TRAIL_LENGTH_SCALE[name] ?? 1;
-  const globalSpeedComp = Math.pow(Math.max(orbitSpeedBoost, 0.1), 0.25);
-  const raw = (trailLength * slowLongFactor * bodyWeight) / globalSpeedComp;
-  if (moonGalacticOverride) {
-    // Keep lunar trail around local Earth-Moon motion, not long heliocentric arcs.
-    return Math.max(8, Math.min(20, Math.floor(raw)));
+  const orbitRadius = PLANET_RENDER_ORBIT_RADIUS[name];
+  if (orbitRadius !== undefined) {
+    const profile = getTrailSamplingProfile(name);
+    const galacticScaleActive = Boolean(opts?.trailScaleOverride);
+    const baseModeScale = Math.max(0.05, opts?.trailScaleOverride?.[name] ?? 1);
+    // Galactic mode speed compensation:
+    // keep perceived trail length roughly stable when orbit speed increases.
+    const speedCompensation =
+      opts?.speedCompensationOverride !== undefined
+        ? Math.max(0.05, opts.speedCompensationOverride)
+        : galacticScaleActive
+          ? Math.min(1, Math.max(0.15, 0.8 / Math.max(0.05, orbitSpeedBoost)))
+          : 1;
+    const modeScale = baseModeScale * speedCompensation;
+    const orbitCoverage = Math.min(
+      1,
+      Math.max(0.05, opts?.orbitCoverageOverride ?? profile.orbitCoverage),
+    );
+    // Classic mode target: fixed ~90% of orbit circumference.
+    // Galactic mode may pass trailScaleOverride to stylize per-planet length.
+    const arcLen = 2 * Math.PI * Math.max(1, orbitRadius) * orbitCoverage * modeScale;
+    const points = Math.floor(arcLen * profile.pointsPerUnit);
+    const maxPointsCap =
+      opts?.maxPointsCap === null
+        ? Number.POSITIVE_INFINITY
+        : Math.max(256, Math.floor(opts?.maxPointsCap ?? 6000));
+    return Math.max(256, Math.min(maxPointsCap, points));
   }
-  const minLen = Math.max(40, Math.floor(trailLength * 0.35));
-  const maxLen = Math.max(
-    minLen + 16,
-    Math.min(20000, Math.floor(trailLength * Math.max(5.2, bodyWeight * 1.2)))
-  );
-  return Math.max(minLen, Math.min(maxLen, Math.floor(raw)));
+  const fallback = Math.floor(Math.max(64, trailLength));
+  return Math.max(128, Math.min(3000, fallback));
 }
 
 export function getGalacticTrailLengthFactor(orbitSpeedBoost: number) {
-  if (orbitSpeedBoost >= 1.0) return 0.03; // H
-  if (orbitSpeedBoost >= 0.35) return 0.15; // M (x3)
+  if (orbitSpeedBoost >= 5.0) return 0.036; // UH: 30% of previous 0.12
+  if (orbitSpeedBoost >= 1.0) return 0.045; // H: 50% of previous 0.09
+  if (orbitSpeedBoost >= 0.35) return 0.03; // M: 50% of current 0.06
   return 0.07; // L
 }
 

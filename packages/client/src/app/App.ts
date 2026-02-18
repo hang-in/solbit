@@ -8,7 +8,6 @@ import {
 import { CameraController } from "../camera/CameraController.js";
 import { createSun } from "./SceneSetup.js";
 import {
-  getAdaptiveTrailLength,
   getGalacticTrailLengthFactor,
   getOrbitDistanceMultiplier,
   getOrbitRatioNormalized,
@@ -110,8 +109,17 @@ const __bgPrevSunPos = new THREE.Vector3();
 const __bgSunDelta = new THREE.Vector3();
 const __bgCamRight = new THREE.Vector3();
 const __bgCamUp = new THREE.Vector3();
+const __bgPrevSunNdc = new THREE.Vector3();
+const __bgCurrSunNdc = new THREE.Vector3();
+let __bgHasPrevNdc = false;
 let __bgSeeded = false;
 engine.onTick(() => {
+  const warpBoost =
+    frameParams.mode === 'galactic' && timeParams.orbitSpeedBoost >= 1
+      ? THREE.MathUtils.clamp((timeParams.orbitSpeedBoost - 1) / 2, 0.25, 1.0)
+      : 0;
+  spaceBackground.setWarpBoost(warpBoost);
+
   const sunPos = sun.mesh.position;
   if (!__bgSeeded) {
     __bgPrevSunPos.copy(sunPos);
@@ -123,14 +131,47 @@ engine.onTick(() => {
   const len = __bgSunDelta.length();
   if (len < 1e-6) return;
 
+  // Preferred: use actual screen-space (NDC) sun motion for robust opposite flow direction.
+  __bgCurrSunNdc.copy(sunPos).project(camera);
+  let usedNdc = false;
+  if (
+    Number.isFinite(__bgCurrSunNdc.x) &&
+    Number.isFinite(__bgCurrSunNdc.y) &&
+    Number.isFinite(__bgCurrSunNdc.z)
+  ) {
+    if (__bgHasPrevNdc) {
+      const dxNdc = __bgCurrSunNdc.x - __bgPrevSunNdc.x;
+      const dyNdc = __bgCurrSunNdc.y - __bgPrevSunNdc.y;
+      const ndcMag = Math.hypot(dxNdc, dyNdc);
+      if (ndcMag > 1e-8) {
+        const travelStrength = THREE.MathUtils.clamp(0.45 + ndcMag * 80, 0.35, 3.2);
+        // Opposite to perceived on-screen sun motion.
+        spaceBackground.setTravelDirection({
+          x: -dxNdc / ndcMag,
+          y: -dyNdc / ndcMag,
+          strength: travelStrength,
+        });
+        usedNdc = true;
+      }
+    }
+    __bgPrevSunNdc.copy(__bgCurrSunNdc);
+    __bgHasPrevNdc = true;
+  } else {
+    __bgHasPrevNdc = false;
+  }
+  if (usedNdc) return;
+
   __bgCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
   __bgCamUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
   const x = __bgSunDelta.dot(__bgCamRight);
   const y = __bgSunDelta.dot(__bgCamUp);
   const m = Math.hypot(x, y);
   if (m < 1e-6) return;
+  const camToSunDist = Math.max(1e-3, camera.position.distanceTo(sunPos));
+  const angularMotion = THREE.MathUtils.clamp(m / camToSunDist, 0, 0.02);
+  const travelStrength = THREE.MathUtils.clamp(0.45 + angularMotion * 180, 0.35, 3.2);
   // Move background opposite to perceived camera travel to reinforce forward motion.
-  spaceBackground.setTravelDirection({ x: -x / m, y: -y / m });
+  spaceBackground.setTravelDirection({ x: -x / m, y: -y / m, strength: travelStrength });
 });
 
 const state: any = {
@@ -200,12 +241,6 @@ const frameParams = {
   mode: "cinematic" as "cinematic" | "galactic",
   modeLabel: "cinematic",
 };
-const GALACTIC_TRAIL_SCALE_OVERRIDE: Record<string, number> = {
-  Saturn: 12,
-  Uranus: 12,
-  Neptune: 12,
-  Pluto: 25,
-};
 let planets = new Map<string, any>();
 let hud: any = null;
 
@@ -226,7 +261,6 @@ const trailController = createTrailController({
   cineParams,
   frameParams,
   timeParams,
-  galacticTrailScaleOverride: GALACTIC_TRAIL_SCALE_OVERRIDE,
 });
 const {
   resetAllTrails,
@@ -292,8 +326,6 @@ const planetsResult = await loadPlanetsAndInitScene({
   frameParams,
   timeParams,
   bloomIsolation: true,
-  galacticTrailScaleOverride: GALACTIC_TRAIL_SCALE_OVERRIDE,
-  getAdaptiveTrailLength,
   getGalacticTrailLengthFactor,
 });
 planets = planetsResult.planets;
@@ -352,6 +384,21 @@ const LANDING_MODE_ROTATION_SPEED_BOOST = 0.0015;
 const LANDING_MODE_FOV = 80;
 const LANDING_LOOK_DOWN_LIMIT_RAD = -1.3;
 const LANDING_LOOK_UP_LIMIT_RAD = 1.3;
+const LANDING_VIEW_OVERRIDE = {
+  enabled: false,
+  pos: new THREE.Vector3(670, 640, 950),
+  dir: new THREE.Vector3(-0.5, -0.45, -0.7).normalize(),
+};
+const DEFAULT_SPACE_VIEW_OVERRIDE = {
+  enabled: true,
+  pos: new THREE.Vector3(670, 640, 950),
+  dir: new THREE.Vector3(-0.5, -0.45, -0.7).normalize(),
+};
+const GALACTIC_SPACE_VIEW_OVERRIDE = {
+  enabled: true,
+  pos: new THREE.Vector3(3960.4, 0, 0),
+  target: new THREE.Vector3(0, 0, 0),
+};
 const DEFAULT_SPACE_VIEW_FILL = 0.55;
 const LANDING_SUPPORTED_BODIES = new Set([
   "Mercury",
@@ -459,20 +506,34 @@ function requestFirstPersonPointerLock() {
 }
 
 function fitSolarSystem() {
-  const { pos, target } = getFitSolarSystemPose({
-    sun,
-    landingRadius: getLandingRadius({ sun, cineParams }),
-  });
+  const { pos, target } = getDefaultSpaceViewPose();
   engine.setFollowTarget(null);
   (engine as any).animateCameraTo(pos, target, 850);
 }
 
-function goToDefaultSpaceView(durationMs = 900) {
-  enterGlobalMode(0);
-  const { pos, target } = getFitSolarSystemPose({
+function getDefaultSpaceViewPose() {
+  if (frameParams.mode === "galactic" && GALACTIC_SPACE_VIEW_OVERRIDE.enabled) {
+    return {
+      pos: GALACTIC_SPACE_VIEW_OVERRIDE.pos.clone(),
+      target: GALACTIC_SPACE_VIEW_OVERRIDE.target.clone(),
+    };
+  }
+  if (DEFAULT_SPACE_VIEW_OVERRIDE.enabled) {
+    const pos = DEFAULT_SPACE_VIEW_OVERRIDE.pos.clone();
+    const target = pos
+      .clone()
+      .add(DEFAULT_SPACE_VIEW_OVERRIDE.dir.clone().normalize().multiplyScalar(1000));
+    return { pos, target };
+  }
+  return getFitSolarSystemPose({
     sun,
     landingRadius: getLandingRadius({ sun, cineParams }),
   });
+}
+
+function goToDefaultSpaceView(durationMs = 900) {
+  enterGlobalMode(0);
+  const { pos, target } = getDefaultSpaceViewPose();
   (engine as any).animateCameraTo(pos, target, Math.max(1, durationMs));
 }
 
@@ -589,10 +650,7 @@ function exitFirstPersonLanding(opts: { animated?: boolean; durationMs?: number 
   if (animated) {
     const controls = (engine as any).getControls?.();
     if (controls) controls.enabled = false;
-    const { pos, target } = getFitSolarSystemPose({
-      sun,
-      landingRadius: getLandingRadius({ sun, cineParams }),
-    });
+    const { pos, target } = getDefaultSpaceViewPose();
     engine.animateCameraTo(pos, target, durationMs);
     window.setTimeout(() => finishExit(), durationMs + 24);
     return;
@@ -650,20 +708,24 @@ function enterFirstPersonLanding(
   // Slight hover above terrain to feel like low-gravity floating rather than grounded walking.
   // Land in low orbit (outside atmosphere shell ~1.1R): camera radius >= 1.16R.
   const eyeHeight = Math.max(0.05, getFocusBodyRenderRadius(bodyName) * 0.16);
-  const camPos = hit.point.clone().addScaledVector(normal, eyeHeight);
+  let camPos = hit.point.clone().addScaledVector(normal, eyeHeight);
   const sunForward = sun.mesh.position.clone().sub(camPos);
   const camForward = new THREE.Vector3();
   camera.getWorldDirection(camForward);
   const tangentForward = lookAtSun
     ? getStableTangentOnSurface(normal, sunForward)
     : getStableTangentOnSurface(normal, camForward);
-  const lookDir = lookAtSun
+  let lookDir = lookAtSun
     ? sunForward.normalize()
     : tangentForward
         .clone()
         .multiplyScalar(0.96)
         .add(normal.clone().multiplyScalar(0.28))
         .normalize();
+  if (LANDING_VIEW_OVERRIDE.enabled) {
+    camPos = LANDING_VIEW_OVERRIDE.pos.clone();
+    lookDir = LANDING_VIEW_OVERRIDE.dir.clone();
+  }
   const lookTarget = camPos.clone().addScaledVector(lookDir, 300);
   const localSurfacePointAtPick = body.mesh.worldToLocal(hit.point.clone());
   const worldQAtPick = new THREE.Quaternion();
@@ -855,6 +917,7 @@ window.addEventListener("keydown", (ev) => {
   if (ev.key === "6") return focusCameraOnBody("Saturn", 1100);
   if (ev.key === "7") return focusCameraOnBody("Uranus", 1100);
   if (ev.key === "8") return focusCameraOnBody("Neptune", 1100);
+  if (ev.key === "9") return focusCameraOnBody("Pluto", 1100);
   if (ev.key === "0") return enterFirstPersonLandingOnBodyFromView("Moon");
 });
 window.addEventListener("keyup", (ev) => {

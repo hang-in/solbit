@@ -63,7 +63,8 @@ export type SpaceBackgroundController = {
   setRenderMode: (mode: SpaceRenderMode) => void;
   setLayerView: (layer: SpaceLayerView) => void;
   setFrameMode: (mode: 'cinematic' | 'galactic') => void;
-  setTravelDirection: (dir: { x: number; y: number }) => void;
+  setTravelDirection: (dir: { x: number; y: number; strength?: number }) => void;
+  setWarpBoost: (value: number) => void;
   getFrameMode: () => 'cinematic' | 'galactic';
   getRenderMode: () => SpaceRenderMode;
   getLayerView: () => SpaceLayerView;
@@ -152,7 +153,15 @@ function createCanvasBackground() {
     params: SpaceBackgroundParams,
     layer: SpaceLayerView,
     timeSec: number,
-    flow: { starsU: number; starsV: number; nebulaU: number; nebulaV: number },
+    flow: {
+      starsU: number;
+      starsV: number;
+      nebulaU: number;
+      nebulaV: number;
+      dirX: number;
+      dirY: number;
+      warp: number;
+    },
   ) => {
     const w = canvas.width;
     const h = canvas.height;
@@ -269,6 +278,17 @@ function createCanvasBackground() {
           ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
           ctx.fill();
         }
+        if (flow.warp > 0.001) {
+          const streakLen = (0.6 + s.sizeNorm * 1.8) * flow.warp;
+          const sx = px - flow.dirX * streakLen;
+          const sy = py - flow.dirY * streakLen;
+          ctx.strokeStyle = `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},${Math.min(alpha * 0.5, 0.45)})`;
+          ctx.lineWidth = Math.max(0.5, r * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(px, py);
+          ctx.stroke();
+        }
       }
     }
 
@@ -333,6 +353,10 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
   let nebulaFlowV = 0;
   let travelDirX = -1;
   let travelDirY = 0;
+  let travelStrength = 1;
+  let targetTravelStrength = 1;
+  let warpBoost = 0;
+  let targetWarpBoost = 0;
 
   const snapshot = () => ({
     renderMode,
@@ -360,8 +384,15 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
     const dt = Math.max(0, elapsedSec - prevElapsedSec);
     prevElapsedSec = elapsedSec;
 
-    const starsFlowSpeed = frameMode === 'galactic' ? 0.0048 : 0.0016;
-    const nebulaFlowSpeed = frameMode === 'galactic' ? 0.0016 : 0.0006;
+    const strengthLerp = 1 - Math.exp(-dt / 0.25);
+    travelStrength = THREE.MathUtils.lerp(travelStrength, targetTravelStrength, strengthLerp);
+    warpBoost = THREE.MathUtils.lerp(warpBoost, targetWarpBoost, strengthLerp);
+    const speedScale = frameMode === 'galactic'
+      ? THREE.MathUtils.clamp(0.8 + travelStrength * 1.6, 0.4, 3.8)
+      : THREE.MathUtils.clamp(0.55 + travelStrength * 0.8, 0.35, 2.4);
+
+    const starsFlowSpeed = (frameMode === 'galactic' ? 0.0048 : 0.0016) * speedScale;
+    const nebulaFlowSpeed = (frameMode === 'galactic' ? 0.0016 : 0.0006) * speedScale;
     starsFlowU = (starsFlowU + dt * starsFlowSpeed * travelDirX) % 1;
     nebulaFlowU = (nebulaFlowU + dt * nebulaFlowSpeed * travelDirX) % 1;
     starsFlowV = dt * starsFlowSpeed * 0.28 * travelDirY + Math.sin(elapsedSec * 0.11) * 0.0005;
@@ -374,6 +405,9 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
         starsV: starsFlowV,
         nebulaU: nebulaFlowU,
         nebulaV: nebulaFlowV,
+        dirX: travelDirX,
+        dirY: travelDirY,
+        warp: frameMode === 'galactic' ? THREE.MathUtils.clamp(warpBoost, 0, 1) * 2.2 : 0,
       });
       canvasDirty = false;
       lastCanvasDrawAt = elapsedSec;
@@ -423,14 +457,19 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
         canvasDirty = true;
         console.log('[SPACE BG DEBUG] setFrameMode', mode, snapshot());
       },
-      setTravelDirection: (dir: { x: number; y: number }) => {
+      setTravelDirection: (dir: { x: number; y: number; strength?: number }) => {
         const x = Number.isFinite(dir?.x) ? dir.x : 0;
         const y = Number.isFinite(dir?.y) ? dir.y : 0;
+        const s = Number.isFinite(dir?.strength as number) ? Number(dir?.strength) : 1;
         const m = Math.hypot(x, y);
         if (m > 1e-6) {
           travelDirX = x / m;
           travelDirY = y / m;
         }
+        targetTravelStrength = THREE.MathUtils.clamp(s, 0.25, 4.0);
+      },
+      setWarpBoost: (value: number) => {
+        targetWarpBoost = THREE.MathUtils.clamp(value, 0, 1);
       },
       getFrameMode: () => frameMode,
       getRenderMode: () => renderMode,
@@ -489,11 +528,16 @@ export function installSpaceBackground(engine: any): SpaceBackgroundController {
     setTravelDirection: (dir) => {
       const x = Number.isFinite(dir?.x) ? dir.x : 0;
       const y = Number.isFinite(dir?.y) ? dir.y : 0;
+      const s = Number.isFinite(dir?.strength as number) ? Number(dir?.strength) : 1;
       const m = Math.hypot(x, y);
       if (m > 1e-6) {
         travelDirX = x / m;
         travelDirY = y / m;
       }
+      targetTravelStrength = THREE.MathUtils.clamp(s, 0.25, 4.0);
+    },
+    setWarpBoost: (value) => {
+      targetWarpBoost = THREE.MathUtils.clamp(value, 0, 1);
     },
     getFrameMode: () => frameMode,
     getRenderMode: () => renderMode,

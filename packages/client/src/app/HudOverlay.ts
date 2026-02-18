@@ -1,7 +1,7 @@
 export type SpeedPreset = {
   label: string;
   value: number;
-  symbol: 'UL' | 'L' | 'M' | 'H';
+  symbol: 'UL' | 'L' | 'M' | 'H' | 'UH';
 };
 
 export function createHudOverlay(opts: {
@@ -52,7 +52,7 @@ export function createHudOverlay(opts: {
   const fpsBadge = document.createElement('div');
   fpsBadge.style.position = 'fixed';
   fpsBadge.style.left = '50%';
-  fpsBadge.style.top = '10px';
+  fpsBadge.style.bottom = '12px';
   fpsBadge.style.transform = 'translateX(-50%)';
   fpsBadge.style.zIndex = '40';
   fpsBadge.style.color = 'rgba(225, 236, 255, 0.95)';
@@ -61,20 +61,6 @@ export function createHudOverlay(opts: {
   fpsBadge.style.pointerEvents = 'none';
   fpsBadge.textContent = 'FPS 0';
   opts.root.appendChild(fpsBadge);
-
-  const demoCounterBadge = document.createElement('div');
-  demoCounterBadge.style.position = 'fixed';
-  demoCounterBadge.style.left = '50%';
-  demoCounterBadge.style.top = '30px';
-  demoCounterBadge.style.transform = 'translateX(-50%)';
-  demoCounterBadge.style.zIndex = '40';
-  demoCounterBadge.style.color = 'rgba(205, 245, 225, 0.96)';
-  demoCounterBadge.style.font = '800 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
-  demoCounterBadge.style.userSelect = 'none';
-  demoCounterBadge.style.pointerEvents = 'none';
-  demoCounterBadge.style.display = 'none';
-  demoCounterBadge.textContent = 'DEMO 3';
-  opts.root.appendChild(demoCounterBadge);
 
   const bottomStack = document.createElement('div');
   bottomStack.style.position = 'fixed';
@@ -168,35 +154,6 @@ export function createHudOverlay(opts: {
   modeRow.appendChild(modeLabel);
   modeRow.appendChild(modeBtn);
 
-  const demoRow = document.createElement('div');
-  demoRow.style.display = 'flex';
-  demoRow.style.alignItems = 'center';
-  demoRow.style.justifyContent = 'flex-end';
-  demoRow.style.gap = '8px';
-  const demoLabel = document.createElement('div');
-  demoLabel.textContent = 'DEMO';
-  demoLabel.style.color = 'rgba(190, 255, 210, 0.95)';
-  demoLabel.style.font = '700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace';
-  demoLabel.style.letterSpacing = '0.06em';
-
-  const demoBtn = document.createElement('button');
-  demoBtn.title = 'Run Demo Camera';
-  demoBtn.setAttribute('aria-label', 'Run Demo Camera');
-  demoBtn.style.width = '44px';
-  demoBtn.style.height = '44px';
-  demoBtn.style.border = '1px solid rgba(141, 255, 181, 0.65)';
-  demoBtn.style.borderRadius = '999px';
-  demoBtn.style.background = 'rgba(16, 84, 43, 0.84)';
-  demoBtn.style.color = '#ccffde';
-  demoBtn.style.font = '900 13px/1 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif';
-  demoBtn.style.cursor = 'pointer';
-  demoBtn.textContent = '▶';
-  demoBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    opts.onDemoAction?.();
-  });
-  demoRow.appendChild(demoLabel);
-  demoRow.appendChild(demoBtn);
   const brandRow = document.createElement('div');
   brandRow.style.display = 'flex';
   brandRow.style.alignItems = 'center';
@@ -214,7 +171,6 @@ export function createHudOverlay(opts: {
 
   bottomStack.appendChild(speedRow);
   bottomStack.appendChild(modeRow);
-  bottomStack.appendChild(demoRow);
   bottomStack.appendChild(brandRow);
   opts.root.appendChild(bottomStack);
 
@@ -235,7 +191,9 @@ export function createHudOverlay(opts: {
       const symbol = preset.symbol ?? 'L';
       speedBtn.textContent = symbol;
       speedBtn.style.borderColor =
-        symbol === 'H'
+        symbol === 'UH'
+          ? 'rgba(255, 94, 156, 0.82)'
+          : symbol === 'H'
           ? 'rgba(255, 128, 128, 0.75)'
           : symbol === 'M'
             ? 'rgba(255, 214, 122, 0.75)'
@@ -243,7 +201,9 @@ export function createHudOverlay(opts: {
               ? 'rgba(88, 191, 255, 0.6)'
               : 'rgba(160, 200, 255, 0.65)';
       speedBtn.style.background =
-        symbol === 'H'
+        symbol === 'UH'
+          ? 'rgba(120, 18, 78, 0.88)'
+          : symbol === 'H'
           ? 'rgba(106, 20, 20, 0.84)'
           : symbol === 'M'
             ? 'rgba(110, 78, 18, 0.84)'
@@ -251,18 +211,22 @@ export function createHudOverlay(opts: {
               ? 'rgba(17, 60, 84, 0.82)'
               : 'rgba(14, 36, 74, 0.84)';
       speedBtn.style.color =
-        symbol === 'H' ? '#ffd1d1' : symbol === 'M' ? '#ffeab8' : '#b7e7ff';
+        symbol === 'UH'
+          ? '#ffd2ef'
+          : symbol === 'H'
+            ? '#ffd1d1'
+            : symbol === 'M'
+              ? '#ffeab8'
+              : '#b7e7ff';
     },
     setFps(value: number) {
       fpsBadge.textContent = `FPS ${Math.max(0, Math.floor(value || 0))}`;
     },
     setDemoCounter(value: number | null) {
-      if (value === null || !Number.isFinite(value)) {
-        demoCounterBadge.style.display = 'none';
-        return;
-      }
-      demoCounterBadge.style.display = 'block';
-      demoCounterBadge.textContent = `DEMO ${Math.floor(value)}`;
+      void value;
+    },
+    setCameraView(text: string) {
+      void text;
     },
     setUiVisible(visible: boolean) {
       panel.style.display = visible ? 'block' : 'none';
@@ -270,14 +234,12 @@ export function createHudOverlay(opts: {
         bottomStack.style.display = 'grid';
         speedRow.style.display = 'flex';
         modeRow.style.display = 'flex';
-        demoRow.style.display = 'flex';
         brandRow.style.display = 'flex';
       } else {
         // Keep branding visible during landing, hide control buttons only.
         bottomStack.style.display = 'grid';
         speedRow.style.display = 'none';
         modeRow.style.display = 'none';
-        demoRow.style.display = 'none';
         brandRow.style.display = 'flex';
       }
     },

@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import { WebGLRenderer } from 'three/src/renderers/WebGLRenderer.js';
 
 const DEFAULT_OPTIONS = {
-  text: ['-X', '+Y', '+Z', '+X', '-Y', '-Z'],
+  text: ['+Y', '+Z', '+X'],
   resolution: 128,
   cubeBackground: '#e0e6ec',
   faceBackground: '#ffffff',
@@ -100,69 +99,58 @@ export function installCornerGizmoOverlay(opts: {
   const gizmoRoot = new THREE.Group();
   scene.add(gizmoRoot);
 
-  // Edge cage to keep cube silhouette readable even when face plates are inset.
-  const edgeGeom = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.02, 2.02, 2.02));
-  const edgeMat = new THREE.LineBasicMaterial({
-    color: 0x9fb4c9,
-    transparent: true,
-    opacity: 0.95
-  });
-  const edgeLines = new THREE.LineSegments(edgeGeom, edgeMat);
-  gizmoRoot.add(edgeLines);
+  const shaftLen = 1.22;
+  const headLen = 0.34;
+  const headWidth = 0.2;
+  const pickTargets: any[] = [];
+  const axisDefs = [
+    { label: '+X', axis: new THREE.Vector3(1, 0, 0), color: '#ff6b6b', showLabel: true },
+    { label: '-X', axis: new THREE.Vector3(-1, 0, 0), color: '#ff9f43', showLabel: false },
+    { label: '+Y', axis: new THREE.Vector3(0, 1, 0), color: '#4dd0e1', showLabel: true },
+    { label: '-Y', axis: new THREE.Vector3(0, -1, 0), color: '#54a0ff', showLabel: false },
+    { label: '+Z', axis: new THREE.Vector3(0, 0, 1), color: '#1dd1a1', showLabel: true },
+    { label: '-Z', axis: new THREE.Vector3(0, 0, -1), color: '#feca57', showLabel: false }
+  ];
 
-  const planeGeometry = roundedRectangle(2, 2, DEFAULT_OPTIONS.radius, DEFAULT_OPTIONS.smoothness);
-  const planeMaterials = facesMaterials(DEFAULT_OPTIONS);
-  const planes: any[] = [];
-  const circles: any[] = [];
-  let bgPlanesGeometry: any = null;
+  const originMarker = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 18, 18),
+    new THREE.MeshBasicMaterial({ color: 0xb8c3d1, transparent: true, opacity: 0.95 })
+  );
+  gizmoRoot.add(originMarker);
 
-  for (let i = 0; i < 6; i++) {
-    const i4 = i * 4;
-    const posComponent = FACE_TRANSFORMS[i4] as 0 | 1 | 2;
-    const posValue = FACE_TRANSFORMS[i4 + 1];
-    const rotComponent = FACE_TRANSFORMS[i4 + 2] as 0 | 1 | 2;
-    const rotValue = FACE_TRANSFORMS[i4 + 3];
+  for (const def of axisDefs) {
+    const baseColor = new THREE.Color(def.color);
+    const lineMat = new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0.95 });
+    const lineGeom = new THREE.BufferGeometry().setFromPoints([
+      def.axis.clone().multiplyScalar(0.18),
+      def.axis.clone().multiplyScalar(shaftLen)
+    ]);
+    const line = new THREE.Line(lineGeom, lineMat);
 
-    const plane = new THREE.Mesh(planeGeometry, planeMaterials[i]);
-    plane.position[AXIS[posComponent]] = posValue;
-    plane.rotation[AXIS[rotComponent]] = rotValue;
-    plane.scale.setScalar(0.9);
-    plane.userData = {
-      type: 'plane',
-      axis: FACE_AXES[i].clone()
+    const coneGeom = new THREE.ConeGeometry(headWidth, headLen, 18);
+    const coneMat = new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 0.98 });
+    const cone = new THREE.Mesh(coneGeom, coneMat);
+    cone.position.copy(def.axis.clone().multiplyScalar(shaftLen + headLen * 0.46));
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), def.axis);
+
+    const labelSprite = createAxisLabelSprite(def.label, def.color);
+    labelSprite.position.copy(def.axis.clone().multiplyScalar(shaftLen + headLen + 0.32));
+    labelSprite.scale.set(1.25, 0.5, 1);
+
+    const group = new THREE.Group();
+    group.userData = { axis: def.axis.clone(), type: 'axisArrow' };
+    group.add(line);
+    group.add(cone);
+    if (def.showLabel) group.add(labelSprite);
+    gizmoRoot.add(group);
+    pickTargets.push(cone);
+    cone.userData = {
+      type: 'axisArrow',
+      axis: def.axis.clone(),
+      group,
+      baseColor,
+      baseOpacity: coneMat.opacity
     };
-    gizmoRoot.add(plane);
-    planes.push(plane);
-
-    const bgGeom = planeGeometry.clone();
-    plane.updateMatrix();
-    bgGeom.applyMatrix4(plane.matrix);
-    bgPlanesGeometry = bgPlanesGeometry ? (BufferGeometryUtils as any).mergeGeometries([bgPlanesGeometry, bgGeom]) : bgGeom;
-  }
-
-  const bgPlanesMaterial = new THREE.MeshBasicMaterial({
-    color: DEFAULT_OPTIONS.cubeBackground,
-    side: THREE.BackSide
-  });
-  if (bgPlanesGeometry) gizmoRoot.add(new THREE.Mesh(bgPlanesGeometry, bgPlanesMaterial));
-
-  const circleGeometry = new THREE.CircleGeometry(0.2, 28);
-  for (let i = 0, l = CORNER_POSITIONS.length / 3; i < l; i++) {
-    const i3 = i * 3;
-    const x = CORNER_POSITIONS[i3];
-    const y = CORNER_POSITIONS[i3 + 1];
-    const z = CORNER_POSITIONS[i3 + 2];
-
-    const circle = new THREE.Mesh(
-      circleGeometry,
-      new THREE.MeshBasicMaterial({ color: DEFAULT_OPTIONS.circleColor })
-    );
-    circle.position.set(x, y, z);
-    const axis = new THREE.Vector3(x, y, z).normalize();
-    circle.lookAt(circle.position.clone().add(axis));
-    circle.userData = { type: 'corner', axis };
-    gizmoRoot.add(circle);
-    circles.push(circle);
   }
 
   const raycaster = new THREE.Raycaster();
@@ -181,15 +169,19 @@ export function installCornerGizmoOverlay(opts: {
   function resetHoverVisual(target: any) {
     if (!target) return;
     const t: any = target;
-    if (t.userData?.type === 'plane') t.material.map.offset.x = 0;
-    if (t.userData?.type === 'corner') t.material.color.set(DEFAULT_OPTIONS.circleColor);
+    if (t.userData?.type === 'axisArrow') {
+      t.material.color.copy(t.userData.baseColor);
+      t.material.opacity = t.userData.baseOpacity;
+    }
   }
 
   function applyHoverVisual(target: any) {
     if (!target) return;
     const t: any = target;
-    if (t.userData?.type === 'plane') t.material.map.offset.x = 0.5;
-    if (t.userData?.type === 'corner') t.material.color.set(DEFAULT_OPTIONS.circleHoverColor);
+    if (t.userData?.type === 'axisArrow') {
+      t.material.color.set('#ffffff');
+      t.material.opacity = 1;
+    }
   }
 
   function onPointerMove(ev: PointerEvent) {
@@ -274,7 +266,7 @@ export function installCornerGizmoOverlay(opts: {
     if (mainCam?.quaternion) gizmoRoot.quaternion.copy(mainCam.quaternion).invert();
 
     raycaster.setFromCamera(pointer, camera);
-    const intersects = raycaster.intersectObjects([...planes, ...circles], false);
+    const intersects = raycaster.intersectObjects(pickTargets, false);
     const nextHovered = intersects[0]?.object ?? null;
     if (nextHovered !== hovered) {
       resetHoverVisual(hovered);
@@ -293,6 +285,46 @@ export function installCornerGizmoOverlay(opts: {
     camera.aspect = 1;
     camera.updateProjectionMatrix();
   });
+}
+
+function createAxisLabelSprite(label: string, color: string) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 136;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(0,0,0,0.62)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 3;
+  const r = 16;
+  ctx.beginPath();
+  ctx.moveTo(r, 0);
+  ctx.lineTo(canvas.width - r, 0);
+  ctx.quadraticCurveTo(canvas.width, 0, canvas.width, r);
+  ctx.lineTo(canvas.width, canvas.height - r);
+  ctx.quadraticCurveTo(canvas.width, canvas.height, canvas.width - r, canvas.height);
+  ctx.lineTo(r, canvas.height);
+  ctx.quadraticCurveTo(0, canvas.height, 0, canvas.height - r);
+  ctx.lineTo(0, r);
+  ctx.quadraticCurveTo(0, 0, r, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.font = '700 74px Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({
+    map,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  });
+  return new THREE.Sprite(mat);
 }
 
 function installDomFallback(opts: {
@@ -318,11 +350,8 @@ function installDomFallback(opts: {
 
   const cells: Array<{ label: string; color: string; axis: any; pos: [number, number] }> = [
     { label: '+Y', color: '#4dd0e1', axis: new THREE.Vector3(0, 1, 0), pos: [1, 0] },
-    { label: '-X', color: '#ff9f43', axis: new THREE.Vector3(-1, 0, 0), pos: [0, 1] },
     { label: '+Z', color: '#1dd1a1', axis: new THREE.Vector3(0, 0, 1), pos: [1, 1] },
-    { label: '+X', color: '#ff6b6b', axis: new THREE.Vector3(1, 0, 0), pos: [2, 1] },
-    { label: '-Y', color: '#54a0ff', axis: new THREE.Vector3(0, -1, 0), pos: [1, 2] },
-    { label: '-Z', color: '#feca57', axis: new THREE.Vector3(0, 0, -1), pos: [2, 2] }
+    { label: '+X', color: '#ff6b6b', axis: new THREE.Vector3(1, 0, 0), pos: [2, 1] }
   ];
 
   for (const cell of cells) {
@@ -334,7 +363,7 @@ function installDomFallback(opts: {
     btn.style.borderRadius = '6px';
     btn.style.background = cell.color;
     btn.style.color = '#111';
-    btn.style.font = '600 10px/1 sans-serif';
+    btn.style.font = '700 12px/1 sans-serif';
     btn.style.cursor = 'pointer';
     btn.style.padding = '0';
     btn.addEventListener('click', (ev) => {

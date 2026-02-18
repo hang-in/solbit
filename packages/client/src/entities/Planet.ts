@@ -13,6 +13,10 @@ import {
   PLANET_VISUAL_PRESETS
 } from './planet/presets/index.js';
 
+const TRAIL_LENGTH_BOOST_MULTIPLIER = 1;
+const MIN_TRAIL_POINTS_HIGH_SPEED_SAFE = 256;
+const MIN_TRAIL_DIRECTION_DISTANCE = 0.001;
+
 export class Planet {
   root: any;
   private tiltPivot: any;
@@ -34,6 +38,9 @@ export class Planet {
   private rotationMult = 1;
   private orbitEffMs: number | null = null;
   private orbitRefEpochMs: number | null = null;
+  private orbitEffPrevMs: number | null = null;
+  private orbitEffCurrMs: number | null = null;
+  private lastOrbitDistanceMultiplier = 1;
   private trail = new PlanetTrailController();
   private orbitVisibilityBoost = 8;
   private trailCurvature = 0.45;
@@ -52,8 +59,14 @@ export class Planet {
   private marsAtmosphere: EarthLayers | null = null;
   private extraAtmosphere: EarthLayers | null = null;
   private saturnRings: SaturnRings | null = null;
+  private motionStreak: any = null;
+  private motionStreakMat: any = null;
+  private motionLastPos = new THREE.Vector3();
+  private motionHasLastPos = false;
+  private motionDirection = new THREE.Vector3(0, 0, -1);
   private lastTrailRaw: any = null;
   private lastTrailOut: any = null;
+  private lastValidDirection: any = null;
   private landingDetailEnabled = false;
   private landingRotationScale = 1;
   private sceneDefocus = 0;
@@ -133,13 +146,14 @@ export class Planet {
     const w = this.elements.w ?? 0;
     const tiltRad = THREE.MathUtils.degToRad(this.elements.axialTilt ?? 0);
 
-    // Orbit frame used by getOrbitPosition(): world = Rx(i) * Rz(w) * orbital
+    // Orbit frame used by getOrbitPosition():
+    // old frame Rx(i)*Rz(w)*orbital rotated by -90deg around X (Y-up world).
     // Build a per-planet spin axis by tilting the orbital normal toward periapsis direction.
-    const orbitNormal = new THREE.Vector3(0, -Math.sin(i), Math.cos(i)).normalize();
+    const orbitNormal = new THREE.Vector3(0, Math.cos(i), Math.sin(i)).normalize();
     const periDir = new THREE.Vector3(
       Math.cos(w),
-      Math.sin(w) * Math.cos(i),
-      Math.sin(w) * Math.sin(i)
+      Math.sin(w) * Math.sin(i),
+      -Math.sin(w) * Math.cos(i)
     ).normalize();
 
     const axisWorld = orbitNormal
@@ -183,6 +197,39 @@ export class Planet {
     this.axisLine.scale.setScalar(axisScale);
   }
 
+  private ensureMotionStreak() {
+    if (this.motionStreak) return;
+    const geo = new THREE.ConeGeometry(
+      Math.max(0.02, this.radius * 0.22),
+      Math.max(0.08, this.radius * 1.8),
+      12
+    );
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.baseColorVec.clone().multiplyScalar(0.9),
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.visible = false;
+    mesh.renderOrder = 6;
+    mesh.frustumCulled = false;
+    this.motionStreak = mesh;
+    this.motionStreakMat = mat;
+    this.root.add(mesh);
+  }
+
+  private rebuildMotionStreakGeometry() {
+    if (!this.motionStreak) return;
+    this.motionStreak.geometry?.dispose?.();
+    this.motionStreak.geometry = new THREE.ConeGeometry(
+      Math.max(0.02, this.radius * 0.22),
+      Math.max(0.08, this.radius * 1.8),
+      12
+    );
+  }
+
   private getAlbedoTexture(path: string) {
     const hit = Planet.albedoCache.get(path);
     if (hit) return hit;
@@ -218,6 +265,8 @@ export class Planet {
     const sunColor = new THREE.Color(0xffffff);
     const albedoPathByPlanet: Record<string, string> = {
       Moon: '/textures/planets/moon/albedo.jpg',
+      Charon: '/textures/planets/charon/albedo.jpg',
+      Pluto: '/textures/planets/pluto/albedo.jpg',
       Mercury: '/textures/planets/mercury/albedo.jpg',
       Venus: '/textures/planets/venus/albedo.jpg',
       Earth: '/textures/planets/earth/albedo.jpg',
@@ -366,6 +415,7 @@ export class Planet {
       this.marsAtmosphere?.updateRadius(this.radius);
       this.extraAtmosphere?.updateRadius(this.radius);
       this.saturnRings?.updateRadius(this.radius);
+      this.rebuildMotionStreakGeometry();
       this.updateAxisLineScale();
       this.lastSizeMultiplier = this.sizeMultiplier;
       this.lastSizePower = this.sizeCompressionPower;
@@ -389,6 +439,7 @@ export class Planet {
     this.marsAtmosphere?.updateRadius(this.radius);
     this.extraAtmosphere?.updateRadius(this.radius);
     this.saturnRings?.updateRadius(this.radius);
+    this.rebuildMotionStreakGeometry();
 
     const nextMaterial = this.createPlanetMaterial(this.name, this.baseColor);
     const prevMaterial = this.material;
@@ -436,6 +487,45 @@ export class Planet {
     if (Math.abs(next - this.sceneDefocus) < 1e-4) return;
     this.sceneDefocus = next;
     this.applySceneDefocusToMaterial();
+  }
+
+  updateGalacticMotionStreak(opts: {
+    enabled: boolean;
+    worldPos: any;
+    intensity?: number;
+  }) {
+    this.ensureMotionStreak();
+    if (!this.motionStreak || !this.motionStreakMat) return;
+    if (!opts.enabled || !opts.worldPos) {
+      this.motionStreak.visible = false;
+      this.motionStreakMat.opacity = 0;
+      this.motionHasLastPos = false;
+      return;
+    }
+    const pos = opts.worldPos.clone
+      ? opts.worldPos.clone()
+      : new THREE.Vector3(opts.worldPos.x, opts.worldPos.y, opts.worldPos.z);
+    if (this.motionHasLastPos) {
+      const delta = pos.clone().sub(this.motionLastPos);
+      if (delta.lengthSq() > 1e-8) this.motionDirection.copy(delta.normalize());
+    }
+    this.motionLastPos.copy(pos);
+    this.motionHasLastPos = true;
+
+    const trailDirWorld = this.motionDirection.clone().multiplyScalar(-1);
+    const rootWorldQ = new THREE.Quaternion();
+    this.root.getWorldQuaternion(rootWorldQ);
+    const trailDirLocal = trailDirWorld.applyQuaternion(rootWorldQ.invert()).normalize();
+
+    this.motionStreak.visible = true;
+    this.motionStreak.position.copy(
+      trailDirLocal.clone().multiplyScalar(Math.max(0.03, this.radius * 0.9))
+    );
+    this.motionStreak.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), trailDirLocal);
+    const s = THREE.MathUtils.clamp(opts.intensity ?? 0.1, 0, 1);
+    const tailStretch = 0.9 + s * 0.9;
+    this.motionStreak.scale.set(0.42, tailStretch, 0.42);
+    this.motionStreakMat.opacity = 0.08 + s * 0.12;
   }
 
   setLandingShaderDetail(enabled: boolean) {
@@ -494,17 +584,22 @@ export class Planet {
     this.ensureRadius();
     const orbitProfileBoost = Math.max(0, opts?.orbitProfileBoost ?? 1);
     const orbitDistanceMultiplier = Math.max(0.1, opts?.orbitDistanceMultiplier ?? 1);
+    this.lastOrbitDistanceMultiplier = orbitDistanceMultiplier;
     const orbitMult = this.orbitSpeedX * this.orbitVisibilityBoost * orbitProfileBoost;
+    let prevEffMsSnapshot = this.orbitEffMs;
     if (this.orbitEffMs === null || this.orbitRefEpochMs === null) {
       // Initialize from absolute phase once, then integrate continuously to avoid jumps on speed changes.
       this.orbitRefEpochMs = epochMs;
       this.orbitEffMs = EPOCH_MS + (epochMs - EPOCH_MS) * orbitMult;
+      prevEffMsSnapshot = this.orbitEffMs;
     } else {
       const dtEpochMs = Math.max(0, epochMs - this.orbitRefEpochMs);
       this.orbitEffMs += dtEpochMs * orbitMult;
       this.orbitRefEpochMs = epochMs;
     }
     const effMs = this.orbitEffMs;
+    this.orbitEffPrevMs = prevEffMsSnapshot ?? effMs;
+    this.orbitEffCurrMs = effMs;
     const p = getOrbitPosition(this.elements, effMs);
     const scaledPos = scaleOrbitPositionLog(p, this.logScaleFactor);
     const scaled = new THREE.Vector3(scaledPos.x, scaledPos.y, scaledPos.z).multiplyScalar(orbitDistanceMultiplier);
@@ -530,7 +625,7 @@ export class Planet {
     this.saturnRings?.setTime(epochMs * 0.001);
     if (!opts?.deferTrailUpdate && this.trail.isEnabled) {
       const trailPoint = this.root.position.clone();
-      this.pushTrailPoint(trailPoint, sunPos);
+      this.pushTrailPoint(trailPoint, sunPos, orbitProfileBoost);
     }
   }
 
@@ -558,7 +653,11 @@ export class Planet {
   getRenderRadius() { return this.radius; }
 
   enableTrail(scene: any, maxPoints = 256, color?: number, opacity = 0.6) {
-    this.trail.enable(scene, maxPoints, color ?? this.baseColor, opacity);
+    const boostedMax = Math.max(
+      MIN_TRAIL_POINTS_HIGH_SPEED_SAFE,
+      Math.floor(maxPoints * TRAIL_LENGTH_BOOST_MULTIPLIER),
+    );
+    this.trail.enable(scene, boostedMax, color ?? this.baseColor, opacity);
   }
 
   disableTrail(scene: any) {
@@ -566,12 +665,17 @@ export class Planet {
   }
 
   setTrailLength(scene: any, maxPoints: number) {
-    this.trail.setLength(scene, maxPoints);
+    const boostedMax = Math.max(
+      MIN_TRAIL_POINTS_HIGH_SPEED_SAFE,
+      Math.floor(maxPoints * TRAIL_LENGTH_BOOST_MULTIPLIER),
+    );
+    this.trail.setLength(scene, boostedMax);
   }
   resetTrail() {
     this.trail.reset();
     this.lastTrailRaw = null;
     this.lastTrailOut = null;
+    this.lastValidDirection = null;
   }
   setAxisGuideVisible(visible: boolean) {
     if (!this.axisLine) return;
@@ -591,19 +695,106 @@ export class Planet {
   setTrailRenderOffset(offset: any) {
     this.trail.setRenderOffset(offset);
   }
-  pushTrailPoint(point?: any, sunPoint?: any) {
+  addIntermediateTrailPoints(params: {
+    sunPoint: any;
+    orbitSpeedBoost: number;
+    segments: number;
+    maxSubSteps?: number;
+  }) {
+    if (!this.trail.isEnabled) return;
+    const maxSubSteps = Math.max(1, Math.floor(params.maxSubSteps ?? 10));
+    const segments = THREE.MathUtils.clamp(Math.floor(params.segments), 1, maxSubSteps);
+    if (segments <= 1) return;
+    const effStart = this.orbitEffPrevMs ?? this.orbitEffCurrMs;
+    const effEnd = this.orbitEffCurrMs;
+    if (effStart === null || effEnd === null) return;
+    for (let i = 1; i < segments; i += 1) {
+      const t = i / segments;
+      const eff = THREE.MathUtils.lerp(effStart, effEnd, t);
+      const p = getOrbitPosition(this.elements, eff);
+      const scaledPos = scaleOrbitPositionLog(p, this.logScaleFactor);
+      const local = new THREE.Vector3(scaledPos.x, scaledPos.y, scaledPos.z)
+        .multiplyScalar(this.lastOrbitDistanceMultiplier);
+      const world = params.sunPoint.clone().add(local);
+      this.pushTrailPoint(world, params.sunPoint, params.orbitSpeedBoost, true);
+    }
+  }
+
+  addIntermediateTrailPointsFromRenderedPath(params: {
+    prevRaw: any;
+    currentRaw: any;
+    sunPoint: any;
+    orbitSpeedBoost: number;
+    segments: number;
+    maxSubSteps?: number;
+  }) {
+    if (!this.trail.isEnabled) return;
+    const maxSubSteps = Math.max(1, Math.floor(params.maxSubSteps ?? 10));
+    const segments = THREE.MathUtils.clamp(Math.floor(params.segments), 1, maxSubSteps);
+    if (segments <= 1) return;
+    const prevLocal = params.prevRaw.clone().sub(params.sunPoint);
+    const currLocal = params.currentRaw.clone().sub(params.sunPoint);
+    const prevLen = prevLocal.length();
+    const currLen = currLocal.length();
+    const prevDir = prevLen > 1e-8 ? prevLocal.clone().multiplyScalar(1 / prevLen) : null;
+    const currDir = currLen > 1e-8 ? currLocal.clone().multiplyScalar(1 / currLen) : null;
+    let axis = new THREE.Vector3();
+    let angle = 0;
+    if (prevDir && currDir) {
+      axis = new THREE.Vector3().crossVectors(prevDir, currDir);
+      const axisLen = axis.length();
+      if (axisLen > 1e-8) {
+        axis.multiplyScalar(1 / axisLen);
+        angle = prevDir.angleTo(currDir);
+      } else {
+        angle = 0;
+      }
+    }
+    for (let i = 1; i < segments; i += 1) {
+      const t = i / segments;
+      const r = THREE.MathUtils.lerp(prevLen, currLen, t);
+      let dir: any = null;
+      if (prevDir && currDir) {
+        if (angle > 1e-6 && axis.lengthSq() > 1e-10) {
+          dir = prevDir.clone().applyAxisAngle(axis, angle * t);
+        } else {
+          dir = prevDir.clone().lerp(currDir, t).normalize();
+        }
+      }
+      const world = dir
+        ? params.sunPoint.clone().add(dir.multiplyScalar(r))
+        : params.prevRaw.clone().lerp(params.currentRaw, t);
+      this.pushTrailPoint(world, params.sunPoint, params.orbitSpeedBoost, true);
+    }
+  }
+
+  pushTrailPoint(
+    point?: any,
+    sunPoint?: any,
+    orbitSpeedBoost = 1,
+    isImmediate = false,
+  ) {
     if (!this.trail.isEnabled) return;
     const raw = (point ?? this.root.position).clone();
     if (!this.lastTrailRaw || !this.lastTrailOut) {
       this.lastTrailRaw = raw.clone();
       this.lastTrailOut = raw.clone();
+      this.lastValidDirection = null;
       this.trail.update(raw);
       return;
     }
 
     const seg = raw.clone().sub(this.lastTrailRaw);
     const segLen = Math.max(1e-6, seg.length());
-    const tangent = seg.clone().multiplyScalar(1 / segLen);
+    let tangent: any = null;
+    if (segLen >= MIN_TRAIL_DIRECTION_DISTANCE) {
+      tangent = seg.clone().multiplyScalar(1 / segLen);
+      this.lastValidDirection = tangent.clone();
+    } else if (this.lastValidDirection && this.lastValidDirection.lengthSq?.() > 1e-10) {
+      tangent = this.lastValidDirection.clone().normalize();
+    } else {
+      tangent = seg.clone().normalize();
+    }
     const sunVec = sunPoint
       ? sunPoint.clone().sub(raw)
       : new THREE.Vector3(0, 0, 0);
@@ -616,12 +807,14 @@ export class Planet {
     const curvature = THREE.MathUtils.clamp(this.trailCurvature, 0, 1);
     const sunW = THREE.MathUtils.clamp(this.trailSunWeight, 0, 1);
     const orbitB = Math.max(0.1, this.trailOrbitBoost);
+    const bendModeScale = isImmediate ? 0.22 : 1.0;
     const bendAmp =
       segLen *
       curvature *
       (0.15 + sunW * 1.8) *
       (0.25 + orbitB * 0.6) *
-      this.trailDamping;
+      this.trailDamping *
+      bendModeScale;
     // At high speed presets, inner planets can over-bend. Cap bend by current orbit radius.
     const orbitRadius =
       sunPoint && raw
@@ -631,21 +824,39 @@ export class Planet {
     const bend = lateralDir.multiplyScalar(
       Math.min(bendAmp, segLen * 1.5, orbitScaledCap)
     );
-    const target = raw.clone().add(bend);
+    const target = isImmediate ? raw.clone() : raw.clone().add(bend);
 
-    const smoothing = THREE.MathUtils.clamp(0.20 + curvature * 0.34, 0.14, 0.62);
+    const baseSmoothing = THREE.MathUtils.clamp(0.20 + curvature * 0.34, 0.14, 0.62);
+    const speedResponsive = orbitSpeedBoost > 2
+      ? THREE.MathUtils.clamp(1 - (orbitSpeedBoost - 2) * 0.1, 0.65, 1)
+      : 1;
+    const smoothing = THREE.MathUtils.clamp(baseSmoothing * speedResponsive, 0.1, 0.62);
     const prevOut = this.lastTrailOut.clone();
-    const out = prevOut.clone().lerp(target, smoothing);
+    const immediateMode = isImmediate;
+    const out = immediateMode
+      ? target.clone()
+      : prevOut.clone().lerp(target, smoothing);
+    if (immediateMode) {
+      this.trail.update(out);
+      this.lastTrailRaw.copy(raw);
+      this.lastTrailOut.copy(out);
+      return;
+    }
     // Frame drops can create very large segment jumps in high-speed presets.
     // Split a long segment into a few sub-steps so trails remain visually stable.
-    const maxSegLen = Math.max(1e-6, orbitRadius * 0.015);
-    const subSteps = THREE.MathUtils.clamp(Math.ceil(segLen / maxSegLen), 1, 6);
+    const maxSegLen = Math.max(1e-6, orbitRadius * 0.01);
+    const subSteps = THREE.MathUtils.clamp(Math.ceil(segLen / maxSegLen), 1, 12);
     if (subSteps <= 1) {
       this.trail.update(out);
     } else {
+      // Curve-preserving interpolation: blend along a quadratic arc toward curvature target,
+      // so high time-compression speeds do not collapse trails into straight segments.
       for (let i = 1; i <= subSteps; i++) {
         const t = i / subSteps;
-        this.trail.update(prevOut.clone().lerp(out, t));
+        const linear = prevOut.clone().lerp(out, t);
+        const curved = prevOut.clone().lerp(target, t);
+        const arcMix = t * (1 - t) * 4; // peak curvature at mid-segment
+        this.trail.update(linear.lerp(curved, arcMix * 0.6));
       }
     }
     this.lastTrailRaw.copy(raw);
@@ -671,6 +882,8 @@ export class Planet {
       // "sun only bloom" mode: keep planets visible but below bloom threshold.
       const hasAlbedoTexture = (
         this.name === 'Moon' ||
+        this.name === 'Charon' ||
+        this.name === 'Pluto' ||
         this.name === 'Mercury' ||
         this.name === 'Venus' ||
         this.name === 'Earth' ||

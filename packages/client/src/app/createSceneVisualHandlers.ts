@@ -1,6 +1,10 @@
 import { ORBITAL_DATA } from '@solbit/shared';
 import { scaleOrbitRadiusPower } from '../entities/scale.js';
-import { PHYSICAL_RADII_METERS, computeSunVisualRadius, getAdaptiveTrailLength, getGalacticTrailLengthFactor } from './visualMath.js';
+import { PHYSICAL_RADII_METERS, computeSunVisualRadius, getGalacticTrailLengthFactor } from './visualMath.js';
+import {
+  getPlanetTrailLengthByMode,
+  getSunTrailLengthByMode,
+} from './trailLengthPolicy.js';
 
 export function createSceneVisualHandlers(opts: {
   engine: any;
@@ -10,38 +14,6 @@ export function createSceneVisualHandlers(opts: {
   timeParams: any;
   frameParams: any;
 }) {
-  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
-  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
-  const GALACTIC_TRAIL_SCALE_OVERRIDE: Record<string, number> = {
-    Saturn: 12,
-    Uranus: 12,
-    Neptune: 12,
-    Pluto: 25
-  };
-  const getGalacticTrailScaleOverrideForSpeed = () =>
-    opts.timeParams.orbitSpeedBoost >= 0.35 && opts.timeParams.orbitSpeedBoost < 1
-      ? {
-          ...GALACTIC_TRAIL_SCALE_OVERRIDE,
-          Mercury: 4,
-          Venus: 4,
-          Earth: 4,
-          Mars: 4
-        }
-      : GALACTIC_TRAIL_SCALE_OVERRIDE;
-  const getEffectivePlanetTrailLength = () =>
-    opts.frameParams?.mode === 'galactic'
-      ? opts.cineParams.trailLength *
-        getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
-        getGalacticPlanetTrailModeMult(opts.timeParams.orbitSpeedBoost)
-      : opts.cineParams.trailLength;
-  const getEffectiveSunTrailLength = () =>
-    opts.frameParams?.mode === 'galactic'
-      ? opts.cineParams.trailLength *
-        getGalacticTrailLengthFactor(opts.timeParams.orbitSpeedBoost) *
-        getGalacticSunTrailModeMult(opts.timeParams.orbitSpeedBoost)
-      : opts.cineParams.trailLength;
 
   const updateCameraBounds = () => {
     const controls: any = (opts.engine as any).getControls?.();
@@ -69,17 +41,28 @@ export function createSceneVisualHandlers(opts: {
 
   const applyAdaptiveTrailLengths = () => {
     if (!opts.cineParams.trail) return;
-    const effectiveTrailLength = getEffectivePlanetTrailLength();
     opts.planets().forEach((p, name) => {
       if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
       p.setTrailLength(
         opts.engine.getScene(),
-        getAdaptiveTrailLength(name, effectiveTrailLength, opts.timeParams.orbitSpeedBoost, {
-          trailScaleOverride: opts.frameParams?.mode === 'galactic' ? getGalacticTrailScaleOverrideForSpeed() : undefined
-        })
+        getPlanetTrailLengthByMode({
+          mode: opts.frameParams?.mode ?? 'cinematic',
+          name,
+          trailLength: opts.cineParams.trailLength,
+          orbitSpeedBoost: opts.timeParams.orbitSpeedBoost,
+          getGalacticTrailLengthFactor,
+        }),
       );
     });
-    opts.sun.setTrailLength(opts.engine.getScene(), Math.max(64, Math.floor(getEffectiveSunTrailLength())));
+    opts.sun.setTrailLength(
+      opts.engine.getScene(),
+      getSunTrailLengthByMode({
+        mode: opts.frameParams?.mode ?? 'cinematic',
+        trailLength: opts.cineParams.trailLength,
+        orbitSpeedBoost: opts.timeParams.orbitSpeedBoost,
+        getGalacticTrailLengthFactor,
+      }),
+    );
   };
 
   return { updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths };

@@ -1,9 +1,9 @@
+import { getGalacticTrailLengthFactor } from "./visualMath.js";
 import {
-  getAdaptiveTrailLength,
-  getGalacticTrailLengthFactor,
-} from "./visualMath.js";
-
-export type TrailMode = "cinematic" | "galactic";
+  getPlanetTrailLengthByMode,
+  getSunTrailLengthByMode,
+  type TrailMode,
+} from "./trailLengthPolicy.js";
 
 export function createTrailController(params: {
   engine: any;
@@ -13,23 +13,7 @@ export function createTrailController(params: {
   cineParams: { trail: boolean; trailLength: number };
   frameParams: { mode: TrailMode };
   timeParams: { orbitSpeedBoost: number };
-  galacticTrailScaleOverride: Record<string, number>;
 }) {
-  const getGalacticPlanetTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost < 0.35 ? 10 : 1; // L only
-  const getGalacticSunTrailModeMult = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1 ? 5 : 1; // M only
-  const getGalacticTrailScaleOverrideForSpeed = (orbitSpeedBoost: number) =>
-    orbitSpeedBoost >= 0.35 && orbitSpeedBoost < 1
-      ? {
-          ...galacticTrailScaleOverride,
-          Mercury: 4,
-          Venus: 4,
-          Earth: 4,
-          Mars: 4,
-        }
-      : galacticTrailScaleOverride;
-
   const {
     engine,
     sun,
@@ -38,7 +22,6 @@ export function createTrailController(params: {
     cineParams,
     frameParams,
     timeParams,
-    galacticTrailScaleOverride,
   } = params;
 
   function resetAllTrails(): void {
@@ -72,37 +55,25 @@ export function createTrailController(params: {
     const scene = engine.getScene();
     sun.disableTrail?.(scene);
     getPlanets().forEach((p) => p.disableTrail?.(scene));
-    const galacticTrailFactor = getGalacticTrailLengthFactor(timeParams.orbitSpeedBoost);
-    const galacticPlanetTrailLength =
-      cineParams.trailLength *
-      galacticTrailFactor *
-      getGalacticPlanetTrailModeMult(timeParams.orbitSpeedBoost);
-    const galacticSunTrailLength =
-      cineParams.trailLength *
-      galacticTrailFactor *
-      getGalacticSunTrailModeMult(timeParams.orbitSpeedBoost);
-
-    const sunTrailLength =
-      frameParams.mode === "galactic"
-        ? Math.max(64, Math.floor(galacticSunTrailLength))
-        : Math.max(64, Math.floor(cineParams.trailLength));
-    sun.enableTrail?.(scene, sunTrailLength);
+    sun.enableTrail?.(
+      scene,
+      getSunTrailLengthByMode({
+        mode: frameParams.mode,
+        trailLength: cineParams.trailLength,
+        orbitSpeedBoost: timeParams.orbitSpeedBoost,
+        getGalacticTrailLengthFactor,
+      }),
+    );
 
     getPlanets().forEach((planet, name) => {
       if (name === "Moon" || name === "Phobos" || name === "Deimos" || name === "Io" || name === "Europa" || name === "Ganymede" || name === "Callisto") return;
-      const len = getAdaptiveTrailLength(
+      const len = getPlanetTrailLengthByMode({
+        mode: frameParams.mode,
         name,
-        frameParams.mode === "galactic"
-          ? galacticPlanetTrailLength
-          : cineParams.trailLength,
-        timeParams.orbitSpeedBoost,
-        {
-          trailScaleOverride:
-            frameParams.mode === "galactic"
-              ? getGalacticTrailScaleOverrideForSpeed(timeParams.orbitSpeedBoost)
-              : undefined,
-        },
-      );
+        trailLength: cineParams.trailLength,
+        orbitSpeedBoost: timeParams.orbitSpeedBoost,
+        getGalacticTrailLengthFactor,
+      });
       planet.enableTrail?.(scene, Math.max(40, Math.floor(len)));
     });
   }

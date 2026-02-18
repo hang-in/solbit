@@ -24,6 +24,8 @@ export async function loadPlanets(opts: {
   getAdaptiveTrailLength: (name: string) => number;
   enableTrail: boolean;
   scene: any;
+  plutoCharonDistanceScale?: number;
+  enableBinaryDebugHelper?: boolean;
 }) {
   const DEG2RAD = Math.PI / 180;
   const MOON_ELEMENTS: PlanetElements = {
@@ -96,6 +98,17 @@ export async function loadPlanets(opts: {
     rotationPeriod: 400.54,
     axialTilt: 0
   };
+  const CHARON_ELEMENTS: PlanetElements = {
+    a: 19_596_000 / AU,
+    e: 0.00005,
+    i: 0.0 * DEG2RAD,
+    L: 0,
+    w: 0,
+    period: 6.38723 * 86400,
+    rotationPeriod: 153.293,
+    axialTilt: 0
+  };
+  const plutoCharonDistanceScale = Math.max(0.1, Number(opts.plutoCharonDistanceScale ?? 1.25));
   const planets = new Map<string, Planet>();
   const planetMeta = new Map<string, { colorHex: string; radiusKm: number }>();
   const base = (import.meta as any).env?.VITE_SOLAR_SERVER || ((import.meta as any).env.PROD ? '' : 'http://localhost:3001');
@@ -108,6 +121,8 @@ export async function loadPlanets(opts: {
     Phobos: 11_267,
     Deimos: 6_200,
     Moon: 1.7374e6,
+    Charon: 606_000,
+    Pluto: 1.1883e6,
     Mercury: 2.439e6, Venus: 6.052e6, Earth: 6.371e6, Mars: 3.390e6,
     Jupiter: 6.9911e7, Saturn: 5.8232e7, Uranus: 2.5362e7, Neptune: 2.4622e7
   };
@@ -119,6 +134,8 @@ export async function loadPlanets(opts: {
     Phobos: 0.158,
     Deimos: 0.145,
     Moon: 0.22,
+    Charon: 0.17,
+    Pluto: 0.4,
     Mercury: 0.75, Venus: 0.98, Earth: 1.0, Mars: 0.83, Jupiter: 2.06, Saturn: 1.96, Uranus: 1.52, Neptune: 1.5
   };
   const getSyntheticRadiusMeters = (name: string, earthRadiusMeters: number, sizePower: number) => {
@@ -135,6 +152,10 @@ export async function loadPlanets(opts: {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
+      const mergedData = { ...(ORBITAL_DATA as any), ...(data as any) } as Record<string, PlanetElements>;
+      if (!('Pluto' in (data as any)) && ('Pluto' in (ORBITAL_DATA as any))) {
+        console.debug('[SceneSetup] Pluto missing from /api/planets; using shared fallback data.');
+      }
       const colors: Record<string, number> = {
         Io: 0xe0c77b,
         Europa: 0xcfc8b6,
@@ -143,12 +164,14 @@ export async function loadPlanets(opts: {
         Phobos: 0x7a7368,
         Deimos: 0x8e877b,
         Moon: 0xb6b6b6,
+        Charon: 0x9a9188,
+        Pluto: 0xc9b49a,
         Mercury: 0xaaaaaa, Venus: 0xccaa66, Earth: 0x3366ff, Mars: 0xff5533,
         Jupiter: 0xd2b48c, Saturn: 0xf5deb3, Uranus: 0x66ccff, Neptune: 0x3333ff
       };
-      Object.keys(data).forEach((name) => {
+      Object.keys(mergedData).forEach((name) => {
         if (name === 'Sun') return;
-        const el = data[name];
+        const el = mergedData[name];
         const r = getSyntheticRadiusMeters(name, physicalRadiiMeters.Earth, opts.sizeCompressionPower);
         const c = colors[name] ?? 0xffffff;
         const p = new Planet(name, el, r, c, opts.sceneScale);
@@ -210,7 +233,63 @@ export async function loadPlanets(opts: {
         opts.addToScene(callisto.root);
       }
 
-      console.log(`[SceneSetup] Successfully loaded ${Object.keys(data).length} planets from ${url}`);
+      const pluto = planets.get('Pluto');
+      if (pluto) {
+        const charonRadius = getSyntheticRadiusMeters('Charon', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const charon = new Planet('Charon', CHARON_ELEMENTS, charonRadius, colors.Charon, opts.sceneScale);
+        charon.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Charon', charon);
+        planetMeta.set('Charon', { colorHex: '#9a9188', radiusKm: Math.max(1, Math.round(charonRadius / 1000)) });
+        opts.addToScene(charon.root);
+
+        let barycenterHelper: any = null;
+        if (Boolean(opts.enableBinaryDebugHelper)) {
+          const helperSize = Math.max(0.5, pluto.getRenderRadius() * 0.8);
+          const helperGeo = new THREE.BufferGeometry();
+          const helperPositions = new Float32Array([
+            -helperSize, 0, 0,  helperSize, 0, 0,
+            0, -helperSize, 0,  0, helperSize, 0,
+            0, 0, -helperSize,  0, 0, helperSize
+          ]);
+          helperGeo.setAttribute('position', new THREE.BufferAttribute(helperPositions, 3));
+          const helperMat = new THREE.LineBasicMaterial({
+            color: 0xff4d7a,
+            transparent: true,
+            opacity: 0.9,
+            depthWrite: false
+          });
+          barycenterHelper = new THREE.LineSegments(helperGeo, helperMat);
+          barycenterHelper.name = 'PlutoBarycenterHelper';
+          barycenterHelper.frustumCulled = false;
+          opts.addToScene(barycenterHelper);
+        }
+
+        // Binary system metadata (consumed by simulation tick):
+        // secondaryMassRatio = m_charon / m_pluto.
+        const binaryMeta = {
+          enabled: true,
+          systemName: 'Pluto-Charon',
+          role: 'primary' as const,
+          companionName: 'Charon',
+          semimajorMeters: 19_596_000,
+          orbitalPeriodSec: CHARON_ELEMENTS.period,
+          secondaryMassRatio: 0.1217,
+          distanceScale: plutoCharonDistanceScale,
+          planeTiltRad: Number((pluto as any).elements?.i ?? 0),
+          phaseOffsetRad: 0,
+          barycenterHelper
+        };
+        (pluto as any).binaryMeta = binaryMeta;
+        (charon as any).binaryMeta = {
+          ...binaryMeta,
+          role: 'secondary' as const
+        };
+      }
+
+      console.log(
+        `[SceneSetup] Successfully loaded ${Object.keys(mergedData).length} planets ` +
+        `(${Object.keys(data).length} from API) from ${url}`
+      );
       return { planets, planetMeta };
     } catch (err) {
       console.error(`[SceneSetup] Error loading planets from ${url}:`, err);

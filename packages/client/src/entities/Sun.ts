@@ -58,7 +58,13 @@ export class Sun {
   private trailAlpha: Float32Array | null = null;
   private trailMax = 0;
   private trailCount = 0;
+  private lastTrailPoint: any = null;
   private coronaScaleFactor = 1.03;
+  private wakeMesh: any = null;
+  private wakeMat: any = null;
+  private lastGalacticPos = new THREE.Vector3();
+  private hasLastGalacticPos = false;
+  private galacticMotionDir = new THREE.Vector3(1, 0, 0);
 
   constructor(sceneScale = 1) {
     this.sceneScale = sceneScale;
@@ -169,6 +175,22 @@ export class Sun {
     this.coronaMesh.renderOrder = 3;
     this.coronaMesh.frustumCulled = false;
     this.mesh.add(this.coronaMesh);
+
+    const wakeGeo = new THREE.SphereGeometry(this.getRenderRadius() * 1.08, 48, 48);
+    const wakeMat = new THREE.MeshBasicMaterial({
+      color: 0xff9d42,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    this.wakeMat = wakeMat;
+    this.wakeMesh = new THREE.Mesh(wakeGeo, wakeMat);
+    this.wakeMesh.visible = false;
+    this.wakeMesh.renderOrder = 2;
+    this.wakeMesh.frustumCulled = false;
+    this.mesh.add(this.wakeMesh);
+
     this.mesh.rotation.x = THREE.MathUtils.degToRad(this.axialTiltDeg);
     this.applyDebugMode();
   }
@@ -193,8 +215,12 @@ export class Sun {
       const z = Math.sin(this.galacticAngle) * renderRadius;
       const y = Math.sin(this.galacticAngle * 0.5) * renderRadius * Math.sin(tilt) * 0.35;
       this.mesh.position.set(x, y, z * Math.cos(tilt));
+      this.updateGalacticWake(renderRadius);
     } else {
       this.mesh.position.set(0, 0, 0);
+      if (this.wakeMesh) this.wakeMesh.visible = false;
+      if (this.wakeMat) this.wakeMat.opacity = 0;
+      this.hasLastGalacticPos = false;
     }
 
     if (this.rotationPeriodH > 0) {
@@ -298,14 +324,15 @@ export class Sun {
     this.trailGeom.setDrawRange(0, 0);
     const mat = new LineBasicNodeMaterial({
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.66,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     } as any);
-    (mat as any).colorNode = vec3(1.0, 0.72, 0.26);
+    (mat as any).colorNode = vec3(0.88, 0.62, 0.22);
     (mat as any).opacityNode = attribute('trailAlpha', 'float');
     this.trailLine = new THREE.Line(this.trailGeom, mat);
     this.trailLine.frustumCulled = false;
+    this.trailLine.visible = false;
     scene.add(this.trailLine);
     this.trailCount = 0;
   }
@@ -320,6 +347,7 @@ export class Sun {
     this.trailPositions = null;
     this.trailAlpha = null;
     this.trailCount = 0;
+    this.lastTrailPoint = null;
   }
   setTrailLength(scene: any, maxPoints: number) {
     const nextMax = Math.max(64, Math.floor(maxPoints));
@@ -330,16 +358,14 @@ export class Sun {
     this.disableTrail(scene);
     this.enableTrail(scene, nextMax);
   }
-  pushTrailPoint(point: any) {
-    if (!this.trailEnabled) return;
-    this.updateTrail(point);
-  }
   resetTrail() {
     if (!this.trailEnabled || !this.trailPositions || !this.trailAlpha || !this.trailGeom) return;
     this.trailPositions.fill(0);
     this.trailAlpha.fill(0);
     this.trailCount = 0;
+    this.lastTrailPoint = null;
     this.trailGeom.setDrawRange(0, 0);
+    if (this.trailLine) this.trailLine.visible = false;
     (this.trailGeom.attributes as any).trailAlpha.needsUpdate = true;
     (this.trailGeom.attributes as any).position.needsUpdate = true;
   }
@@ -366,6 +392,34 @@ export class Sun {
       this.coronaMesh.geometry.dispose();
       this.coronaMesh.geometry = new THREE.SphereGeometry(this.getRenderRadius() * this.coronaScaleFactor, 64, 64);
     }
+    if (this.wakeMesh) {
+      this.wakeMesh.geometry.dispose();
+      this.wakeMesh.geometry = new THREE.SphereGeometry(this.getRenderRadius() * 1.08, 48, 48);
+    }
+  }
+  private updateGalacticWake(renderRadius: number) {
+    if (!this.wakeMesh || !this.wakeMat) return;
+    const currentPos = this.mesh.position.clone();
+    if (this.hasLastGalacticPos) {
+      const delta = currentPos.clone().sub(this.lastGalacticPos);
+      const lenSq = delta.lengthSq();
+      if (lenSq > 1e-10) this.galacticMotionDir.copy(delta.normalize());
+    }
+    this.lastGalacticPos.copy(currentPos);
+    this.hasLastGalacticPos = true;
+
+    const trailDirWorld = this.galacticMotionDir.clone().multiplyScalar(-1);
+    const worldQ = new THREE.Quaternion();
+    this.mesh.getWorldQuaternion(worldQ);
+    const trailDirLocal = trailDirWorld.applyQuaternion(worldQ.invert()).normalize();
+
+    this.wakeMesh.visible = true;
+    this.wakeMesh.position.copy(trailDirLocal.clone().multiplyScalar(renderRadius * 0.95));
+    this.wakeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), trailDirLocal);
+    const stretch = THREE.MathUtils.clamp(1.45 + this.galacticSpeedBoost * 0.08, 1.45, 2.4);
+    this.wakeMesh.scale.set(0.92, 0.92, stretch);
+    const speedNorm = THREE.MathUtils.clamp(this.galacticSpeedBoost / 5, 0, 1);
+    this.wakeMat.opacity = THREE.MathUtils.lerp(0.14, 0.3, speedNorm);
   }
   private applyDebugMode() {
     if (!this.mat || !this.coronaMat) return;
@@ -439,10 +493,33 @@ export class Sun {
     const drawCount = Math.min(this.trailCount, this.trailMax);
     for (let i = 0; i < drawCount; i++) {
       const t = drawCount > 1 ? i / (drawCount - 1) : 1;
-      this.trailAlpha[i] = THREE.MathUtils.clamp(Math.pow(t, 1.2), 0.12, 1.0);
+      this.trailAlpha[i] = THREE.MathUtils.clamp(Math.pow(t, 1.35), 0.04, 0.92);
     }
     this.trailGeom.setDrawRange(0, drawCount);
+    if (this.trailLine) this.trailLine.visible = drawCount >= 2;
     (this.trailGeom.attributes as any).trailAlpha.needsUpdate = true;
     (this.trailGeom.attributes as any).position.needsUpdate = true;
+  }
+
+  pushTrailPoint(point: any) {
+    if (!this.trailEnabled || !point) return;
+    const p = point.clone ? point.clone() : new THREE.Vector3(point.x, point.y, point.z);
+    if (!this.lastTrailPoint) {
+      this.updateTrail(p);
+      this.lastTrailPoint = p.clone();
+      return;
+    }
+    const segLen = p.distanceTo(this.lastTrailPoint);
+    const maxSegLen = Math.max(this.getRenderRadius() * 2.0, this.galacticRadiusScale * 0.04);
+    const subSteps = THREE.MathUtils.clamp(Math.ceil(segLen / Math.max(1e-6, maxSegLen)), 1, 8);
+    if (subSteps <= 1) {
+      this.updateTrail(p);
+    } else {
+      for (let i = 1; i <= subSteps; i++) {
+        const t = i / subSteps;
+        this.updateTrail(this.lastTrailPoint.clone().lerp(p, t));
+      }
+    }
+    this.lastTrailPoint.copy(p);
   }
 }

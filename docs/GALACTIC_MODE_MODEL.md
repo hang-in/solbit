@@ -9,7 +9,7 @@
 - Ecliptic-to-galactic tilt (approx.): `60.2 deg`
 - Ascending-node-like yaw: `282.86 deg`
 - Precession drift: `0.02 deg/year`
-- Helix amplitude ratio: `0.045 * orbitRadius`
+- Helix amplitude ratio: `0.06 * orbitRadius`
 - Helix temporal frequency: `1.2 cycles/year`
 - Galactic forward direction: normalized `GALACTIC_VELOCITY` from `shared/src/astronomy.ts`
 

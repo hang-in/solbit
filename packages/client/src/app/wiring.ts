@@ -108,6 +108,10 @@ export function setupCornerGizmoIfDesktop(params: {
       const cam: any = engine.getCamera();
       const target = sun.mesh.position.clone();
       const dist = Math.max(250, cam.position.distanceTo(target));
+      // Keep orientation canonical for gizmo views (Y-up), so FRONT/TOP are not swapped by prior camera states.
+      cam.up.set(0, 1, 0);
+      const controls: any = (engine as any).getControls?.();
+      if (controls?.object?.up?.set) controls.object.up.set(0, 1, 0);
       (engine as any).animateCameraTo(
         target.clone().add(axis.clone().multiplyScalar(dist)),
         target,

@@ -29,7 +29,8 @@ export const ORBITAL_DATA: Record<string, PlanetElements> = {
   Jupiter: { a: 5.20336301, e: 0.04839266, i: 1.30530 * DEG2RAD, L: 34.40438  * DEG2RAD, w: 14.75385  * DEG2RAD, period: 4332.589 * 86400, rotationPeriod: 9.925, axialTilt: 3.13 },
   Saturn:  { a: 9.53707032, e: 0.05415060, i: 2.48446 * DEG2RAD, L: 49.94432  * DEG2RAD, w: 92.43194  * DEG2RAD, period: 10759.22 * 86400, rotationPeriod: 10.656, axialTilt: 26.73 },
   Uranus:  { a: 19.19126393,e: 0.04716771, i: 0.76986 * DEG2RAD, L: 313.23218 * DEG2RAD, w: 170.96424 * DEG2RAD, period: 30685.4 * 86400, rotationPeriod: 17.24, axialTilt: 97.77 },
-  Neptune: { a: 30.06896348,e: 0.00858587, i: 1.76917 * DEG2RAD, L: 304.88003 * DEG2RAD, w: 44.97135  * DEG2RAD, period: 60190 * 86400, rotationPeriod: 16.11, axialTilt: 28.32 }
+  Neptune: { a: 30.06896348,e: 0.00858587, i: 1.76917 * DEG2RAD, L: 304.88003 * DEG2RAD, w: 44.97135  * DEG2RAD, period: 60190 * 86400, rotationPeriod: 16.11, axialTilt: 28.32 },
+  Pluto:   { a: 39.48211675,e: 0.24882730, i: 17.14001206 * DEG2RAD, L: 238.92903833 * DEG2RAD, w: 224.06891629 * DEG2RAD, period: 90560 * 86400, rotationPeriod: -153.293, axialTilt: 122.53 }
 };
 
 export function getOrbitPosition(elements: PlanetElements, epochMs: number) {
@@ -55,5 +56,8 @@ export function getOrbitPosition(elements: PlanetElements, epochMs: number) {
   const y = sinw * xOrb + cosw * yOrb;
   const z = y * sini;
   const y2 = y * cosi;
-  return { x: x * AU, y: y2 * AU, z: z * AU };
+  // Keep world as Y-up by mapping orbit base plane to XZ.
+  // Old frame: base orbit normal +Z, coordinates (x, y2, z)
+  // New frame: rotate by -90deg around X => (x, z, -y2), base orbit normal +Y
+  return { x: x * AU, y: z * AU, z: -y2 * AU };
 }

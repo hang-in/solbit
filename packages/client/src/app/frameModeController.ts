@@ -4,6 +4,16 @@ import { scaleOrbitRadiusPower } from "../entities/scale.js";
 
 export type FrameMode = "cinematic" | "galactic";
 
+const GALACTIC_VIEW_OVERRIDE = {
+  enabled: true,
+  pos: new THREE.Vector3(3960.4, 0, 0),
+};
+const CINEMATIC_VIEW_OVERRIDE = {
+  enabled: true,
+  pos: new THREE.Vector3(670, 640, 950),
+  dir: new THREE.Vector3(-0.5, -0.45, -0.7).normalize(),
+};
+
 export function getLandingRadius(params: {
   sun: any;
   cineParams: { distanceScaleFactor: number };
@@ -26,6 +36,22 @@ export function applyFrameModeCameraPose(params: {
   landingRadius: number;
 }): void {
   const { mode, durationMs = 850, engine, sun, landingRadius } = params;
+  if (mode === "galactic" && GALACTIC_VIEW_OVERRIDE.enabled) {
+    const pos = GALACTIC_VIEW_OVERRIDE.pos.clone();
+    const target = new THREE.Vector3(0, 0, 0);
+    engine.setFollowTarget(null);
+    (engine as any).animateCameraTo(pos, target, durationMs);
+    return;
+  }
+  if (mode === "cinematic" && CINEMATIC_VIEW_OVERRIDE.enabled) {
+    const pos = CINEMATIC_VIEW_OVERRIDE.pos.clone();
+    const target = pos
+      .clone()
+      .add(CINEMATIC_VIEW_OVERRIDE.dir.clone().multiplyScalar(1000));
+    engine.setFollowTarget(null);
+    (engine as any).animateCameraTo(pos, target, durationMs);
+    return;
+  }
   const target = sun.mesh.position.clone();
   const deg30 = THREE.MathUtils.degToRad(30);
   const pos =

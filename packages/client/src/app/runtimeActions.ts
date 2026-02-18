@@ -44,12 +44,12 @@ export function createRuntimeActions(params: {
   let lastClassicSpeedPresetIndex = initialSpeedPresetIndex;
   const INDEX_BY_SYMBOL = Object.fromEntries(
     SPEED_PRESETS.map((p, i) => [p.symbol, i]),
-  ) as Record<"UL" | "L" | "M" | "H", number>;
+  ) as Record<"UL" | "L" | "M" | "H" | "UH", number>;
 
   function getAllowedPresetIndices(mode: FrameMode): number[] {
     return mode === "galactic"
       ? [INDEX_BY_SYMBOL.M, INDEX_BY_SYMBOL.H]
-      : [INDEX_BY_SYMBOL.UL, INDEX_BY_SYMBOL.L, INDEX_BY_SYMBOL.M];
+      : [INDEX_BY_SYMBOL.UL, INDEX_BY_SYMBOL.L, INDEX_BY_SYMBOL.M, INDEX_BY_SYMBOL.H];
   }
 
   function getDefaultPresetIndexForMode(mode: FrameMode): number {
@@ -99,6 +99,9 @@ export function createRuntimeActions(params: {
     galacticParams.enabled = enabled;
     sun.setGalacticParams({ enabled });
     state.trailsPausedUntilMs = performance.now() + 1100;
+    // Prevent one-frame camera snap caused by immediate follow re-attachment
+    // while mode-transition camera animation is still settling.
+    state.followHoldUntilMs = performance.now() + 1400;
     rebuildAllTrails();
     triggerTrailReset(5);
     applyAdaptiveTrailLengths();
@@ -130,6 +133,8 @@ export function createRuntimeActions(params: {
     sun.setRotationMultiplier(
       BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost,
     );
+    state.trailsPausedUntilMs = performance.now() + 250;
+    triggerTrailReset(3);
     applyAdaptiveTrailLengths();
     hud()?.setSpeed(preset);
   }

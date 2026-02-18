@@ -6,6 +6,7 @@ import {
   getGalacticFrameTransforms,
   getOrbitRadiusForPlanet
 } from './galacticFrame.js';
+import { getTrailSamplingProfile } from './visualMath.js';
 
 function v3(v: any) {
   return { x: Number(v?.x ?? 0), y: Number(v?.y ?? 0), z: Number(v?.z ?? 0) };
@@ -63,6 +64,13 @@ const CALLISTO_TO_EARTH_MOON_RATIO = 2.15;
 const MOON_VISUAL_ORBIT_SCALE = 0.224;
 const MARS_SATELLITE_VISUAL_ORBIT_SCALE = 0.02;
 const JUPITER_SATELLITE_VISUAL_ORBIT_SCALE = 0.028;
+const M_SPEED_ORBIT_BOOST_REFERENCE = 0.5;
+const OUTER_PLANET_NAMES = new Set(['Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Pluto']);
+const GALACTIC_OUTER_COMPRESS_FROM_JUPITER = new Set(['Saturn', 'Uranus', 'Neptune']);
+const GALACTIC_OUTER_SPACING_FROM_JUPITER_SCALE = 0.5;
+const GALACTIC_JUPITER_INWARD_SHIFT = 60;
+const INNER_PLANET_NAMES = new Set(['Mercury', 'Venus', 'Earth', 'Mars']);
+const BINARY_PLUTO_SYSTEM = new Set(['Pluto', 'Charon']);
 
 export function registerSimulationTick(opts: {
   engine: any;
@@ -95,6 +103,10 @@ export function registerSimulationTick(opts: {
   let modeSwitchTrailHoldFrames = 0;
   let modeSwitchTrailHoldUntilSettled = false;
   let seedTrailsAfterRelease = false;
+  let trailSubstepStabilizeUntilMs = 0;
+  let trailModeWarmupUntilMs = 0;
+  let galacticTrailDelayUntilMs = 0;
+  let wasInGalacticTrailDelay = false;
   let focusDebugFramesRemaining = 0;
   let focusDebugBody = '';
   let lastFocusSampleLogMs = -1e9;
@@ -102,18 +114,37 @@ export function registerSimulationTick(opts: {
   let lastPlanetLightLogMs = -1e9;
 
   const planetRawPositions = new Map<string, any>();
+  const prevPlanetTrailRawPositions = new Map<string, any>();
 
   opts.engine.onTick((dt: number) => {
     const motionFreeze = Boolean(opts.isMotionFreezeActive?.());
     const effectiveOrbitSpeedBoost = motionFreeze ? 0 : opts.timeParams.orbitSpeedBoost;
     const effectiveRotationSpeedBoost = motionFreeze ? 0 : Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1);
     const effectiveOrbitVisibilityBoost = motionFreeze ? 0 : opts.timeParams.orbitVisibilityBoost;
+    const isHighSpeedPreset = effectiveOrbitSpeedBoost >= 1;
+    const getOuterPlanetSpinOrbitBoost = (planetName: string, orbitProfileBoost: number) => {
+      if (!isHighSpeedPreset || !OUTER_PLANET_NAMES.has(planetName)) return orbitProfileBoost;
+      // High-speed compression: keep outer-planet spin slower than M for readability.
+      const mBaseBoost = Math.max(
+        0.001,
+        opts.getPlanetOrbitBoost(planetName, M_SPEED_ORBIT_BOOST_REFERENCE),
+      );
+      return Math.max(0.001, Math.min(mBaseBoost * 0.78, orbitProfileBoost * 0.14));
+    };
     const getSatelliteOrbitProfileBoost = (parentName: string) => {
       if (motionFreeze) return 0;
-      const parentBaseBoost = Math.max(
+      let parentBaseBoost = Math.max(
         0.001,
         opts.getPlanetOrbitBoost(parentName, effectiveOrbitSpeedBoost)
       );
+      if (isHighSpeedPreset && (parentName === 'Mars' || parentName === 'Jupiter')) {
+        // Keep Mars/Jupiter satellites from over-spinning at H by capping under M baseline.
+        const mBaseBoost = Math.max(
+          0.001,
+          opts.getPlanetOrbitBoost(parentName, M_SPEED_ORBIT_BOOST_REFERENCE),
+        );
+        parentBaseBoost = Math.max(0.001, Math.min(mBaseBoost * 0.85, parentBaseBoost * 0.2));
+      }
       if (parentName === 'Earth') {
         // Target Moon ~= 3 orbits per Earth orbit.
         return Math.max(0.001, parentBaseBoost * MOON_VISUAL_ORBIT_SCALE);
@@ -137,6 +168,11 @@ export function registerSimulationTick(opts: {
       modeSwitchTrailHoldFrames = 8;
       modeSwitchTrailHoldUntilSettled = true;
       seedTrailsAfterRelease = false;
+      trailSubstepStabilizeUntilMs = performance.now() + 1100;
+      trailModeWarmupUntilMs = 0;
+      galacticTrailDelayUntilMs =
+        opts.frameParams.mode === 'galactic' ? performance.now() + 2000 : 0;
+      wasInGalacticTrailDelay = false;
       // Hard clear immediately when mode value changes, independent of UI path.
       opts.sun.resetTrail?.();
       opts.planets.forEach((planet) => planet.resetTrail?.());
@@ -170,10 +206,24 @@ export function registerSimulationTick(opts: {
     renderFrameBlend = THREE.MathUtils.lerp(renderFrameBlend, targetBlend, blendK);
     if (modeSwitchTrailHoldUntilSettled && Math.abs(renderFrameBlend - targetBlend) <= 0.015) {
       modeSwitchTrailHoldUntilSettled = false;
+      // Classic mode can seed immediately after blend settles.
+      // Galactic mode waits for explicit delay gate below.
+      if (opts.frameParams.mode !== 'galactic') {
+        seedTrailsAfterRelease = true;
+        // After releasing hold, keep a short warmup where trail points are pushed without bend.
+        trailModeWarmupUntilMs = performance.now() + 1400;
+      }
+    }
+    const inGalacticTrailDelay =
+      opts.frameParams.mode === 'galactic' && performance.now() < galacticTrailDelayUntilMs;
+    if (wasInGalacticTrailDelay && !inGalacticTrailDelay && opts.frameParams.mode === 'galactic') {
+      // Start trail after delay from current pose to avoid transition straight-segment artifacts.
       seedTrailsAfterRelease = true;
+      trailModeWarmupUntilMs = performance.now() + 1400;
     }
     const holdTrails =
       trailsPaused ||
+      inGalacticTrailDelay ||
       pendingTrailResetFrames > 0 ||
       modeSwitchTrailHoldFrames > 0 ||
       modeSwitchTrailHoldUntilSettled;
@@ -193,6 +243,19 @@ export function registerSimulationTick(opts: {
       last = now;
     }
 
+    const isClassicHighSpeed = opts.frameParams.mode === 'cinematic' && effectiveOrbitSpeedBoost >= 3;
+    const highSpeedCurvatureBoost =
+      effectiveOrbitSpeedBoost >= 5
+        ? (opts.frameParams.mode === 'cinematic' ? 0.72 : 0.84)
+        : effectiveOrbitSpeedBoost >= 3
+          ? (opts.frameParams.mode === 'cinematic' ? 0.68 : 0.82)
+          : trailParams.trailCurvature;
+    const highSpeedSunWeightBoost =
+      effectiveOrbitSpeedBoost >= 5
+        ? (opts.frameParams.mode === 'cinematic' ? 0.14 : 0.2)
+        : effectiveOrbitSpeedBoost >= 3
+          ? (opts.frameParams.mode === 'cinematic' ? 0.12 : 0.18)
+          : trailParams.trailSunWeight;
     const planetParams = {
       logScale: opts.cineParams.distanceScaleFactor,
       sizeMult: opts.cineParams.baseSizeMultiplier,
@@ -201,33 +264,75 @@ export function registerSimulationTick(opts: {
       // rotationMult is per-body and tied to the same orbit boost chain below.
       rotationMult: 1,
       orbitVisibilityBoost: effectiveOrbitVisibilityBoost,
-      trailCurvature: trailParams.trailCurvature,
-      trailSunWeight: trailParams.trailSunWeight,
+      trailCurvature: highSpeedCurvatureBoost,
+      trailSunWeight: highSpeedSunWeightBoost,
       trailOrbitBoost: trailParams.trailOrbitBoost,
-      // Extra trail damping for H preset to reduce frame-drop induced warping.
-      trailDamping: effectiveOrbitSpeedBoost >= 3 ? 0.78 : 1,
+      // No extra damping in high-speed presets; keep full curvature response.
+      trailDamping: 1,
       perspectiveContrast: trailParams.perspectiveContrast,
       perspectiveBaseScale: trailParams.perspectiveBaseScale
     };
+    const galacticMStreakEnabled =
+      opts.frameParams.mode === 'galactic' &&
+      effectiveOrbitSpeedBoost >= 0.35 &&
+      effectiveOrbitSpeedBoost < 1;
 
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
     opts.planets.forEach((planet, name) => {
-      if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
+      if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto' || name === 'Pluto' || name === 'Charon') return;
       const orbitProfileBoost = motionFreeze ? 0 : opts.getPlanetOrbitBoost(name, effectiveOrbitSpeedBoost);
+      const spinOrbitBoost = getOuterPlanetSpinOrbitBoost(name, orbitProfileBoost);
+      const isClassicHighSpeedInner =
+        isClassicHighSpeed && INNER_PLANET_NAMES.has(name);
       planet.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
         deferTrailUpdate: true,
         orbitProfileBoost,
         orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier(name, opts.cineParams.distanceScaleFactor),
+        // Classic H inner planets: prioritize circular stability over stylized bend.
+        trailCurvature: isClassicHighSpeedInner ? 0 : planetParams.trailCurvature,
+        trailSunWeight: isClassicHighSpeedInner ? 0 : planetParams.trailSunWeight,
+        trailDamping: isClassicHighSpeedInner ? 1 : planetParams.trailDamping,
         // Keep spin/orbit relation stable for each body:
         // spinsPerOrbit ~= (orbitalPeriod / rotationPeriod) * PLANET_ROTATION_SCALE
         rotationMult:
           effectiveOrbitVisibilityBoost *
-          orbitProfileBoost *
+          spinOrbitBoost *
           PLANET_ROTATION_SCALE *
           effectiveRotationSpeedBoost
       });
       let rawPos = planet.root.position.clone();
+      if (opts.frameParams.mode === 'galactic' && name === 'Jupiter') {
+        const local = rawPos.clone().sub(sunRenderRaw);
+        const localLen = local.length();
+        if (localLen > 1e-6) {
+          const targetLen = Math.max(1e-3, localLen - GALACTIC_JUPITER_INWARD_SHIFT);
+          rawPos = sunRenderRaw
+            .clone()
+            .add(local.normalize().multiplyScalar(targetLen));
+          planet.root.position.copy(rawPos);
+        }
+      }
+      if (
+        opts.frameParams.mode === 'galactic' &&
+        GALACTIC_OUTER_COMPRESS_FROM_JUPITER.has(name)
+      ) {
+        const jupiterRaw = planetRawPositions.get('Jupiter');
+        if (jupiterRaw) {
+          const jLocal = jupiterRaw.clone().sub(sunRenderRaw);
+          const local = rawPos.clone().sub(sunRenderRaw);
+          const jLen = jLocal.length();
+          const localLen = local.length();
+          if (jLen > 1e-6 && localLen > jLen + 1e-6) {
+            const targetLen =
+              jLen + (localLen - jLen) * GALACTIC_OUTER_SPACING_FROM_JUPITER_SCALE;
+            rawPos = sunRenderRaw
+              .clone()
+              .add(local.normalize().multiplyScalar(targetLen));
+            planet.root.position.copy(rawPos);
+          }
+        }
+      }
       if (renderFrameBlend > 1e-4) {
         const localOrbit = rawPos.clone().sub(sunRenderRaw);
         const { frameRotation, galacticForward } = getGalacticFrameTransforms(
@@ -250,6 +355,11 @@ export function registerSimulationTick(opts: {
         planet.root.position.copy(rawPos);
       }
       planetRawPositions.set(name, rawPos);
+      planet.updateGalacticMotionStreak?.({
+        enabled: galacticMStreakEnabled,
+        worldPos: rawPos,
+        intensity: 0.14
+      });
     });
 
     // Pass 2: Moon around Earth anchor.
@@ -418,6 +528,74 @@ export function registerSimulationTick(opts: {
       }
     }
 
+    // Pass 5: Pluto-Charon binary system around a solar-orbit barycenter.
+    const plutoBody = opts.planets.get('Pluto');
+    const charonBody = opts.planets.get('Charon');
+    if (plutoBody && charonBody) {
+      const binaryMeta = (plutoBody as any).binaryMeta as any;
+      const orbitProfileBoost = motionFreeze ? 0 : opts.getPlanetOrbitBoost('Pluto', effectiveOrbitSpeedBoost);
+      const spinOrbitBoost = getOuterPlanetSpinOrbitBoost('Pluto', orbitProfileBoost);
+      // 1) Place barycenter on Pluto's heliocentric orbit.
+      plutoBody.updateAtTime(visualEpochMs, sunRenderRaw, {
+        ...planetParams,
+        deferTrailUpdate: true,
+        orbitProfileBoost,
+        orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier('Pluto', opts.cineParams.distanceScaleFactor),
+        rotationMult:
+          effectiveOrbitVisibilityBoost *
+          spinOrbitBoost *
+          PLANET_ROTATION_SCALE *
+          effectiveRotationSpeedBoost
+      });
+      charonBody.updateAtTime(visualEpochMs, sunRenderRaw, {
+        ...planetParams,
+        deferTrailUpdate: true,
+        orbitProfileBoost: 0,
+        orbitDistanceMultiplier: 1,
+        rotationMult: 0
+      });
+      const barycenterRaw = plutoBody.root.position.clone();
+
+      // 2) Distribute Pluto/Charon around barycenter using mass ratio.
+      const secondaryMassRatio = Math.max(1e-6, Number(binaryMeta?.secondaryMassRatio ?? 0.1217));
+      const binaryDistanceMeters = Math.max(1, Number(binaryMeta?.semimajorMeters ?? 19_596_000));
+      const binaryDistanceScale = Math.max(0.1, Number(binaryMeta?.distanceScale ?? 1));
+      const binaryPeriodSec = Math.max(1, Number(binaryMeta?.orbitalPeriodSec ?? (6.38723 * 86400)));
+      const phaseOffset = Number(binaryMeta?.phaseOffsetRad ?? 0);
+      const binaryRenderDistance =
+        scaleOrbitRadiusPower(binaryDistanceMeters, opts.cineParams.distanceScaleFactor) *
+        binaryDistanceScale;
+      const primaryRadius = binaryRenderDistance * (secondaryMassRatio / (1 + secondaryMassRatio));
+      const secondaryRadius = binaryRenderDistance - primaryRadius;
+      const phase = ((visualEpochMs * 0.001) * (Math.PI * 2 / binaryPeriodSec)) + phaseOffset;
+      const tiltRad = Number(binaryMeta?.planeTiltRad ?? 0);
+      const binaryAxis = new THREE.Vector3(Math.cos(phase), 0, Math.sin(phase));
+      if (Math.abs(tiltRad) > 1e-6) {
+        binaryAxis.applyAxisAngle(new THREE.Vector3(1, 0, 0), tiltRad);
+      }
+      if (binaryAxis.lengthSq() < 1e-10) {
+        binaryAxis.set(1, 0, 0);
+      } else {
+        binaryAxis.normalize();
+      }
+
+      const plutoRaw = barycenterRaw.clone().add(binaryAxis.clone().multiplyScalar(-primaryRadius));
+      const charonRaw = barycenterRaw.clone().add(binaryAxis.clone().multiplyScalar(secondaryRadius));
+      plutoBody.root.position.copy(plutoRaw);
+      charonBody.root.position.copy(charonRaw);
+      planetRawPositions.set('Pluto', plutoRaw);
+      planetRawPositions.set('Charon', charonRaw);
+
+      // Keep Charon tidally locked to Pluto, but let Pluto keep its own axial spin.
+      charonBody.setTidalLockTarget?.(plutoRaw);
+
+      // Optional debug helper (non-physical rendered marker).
+      const barycenterHelper = binaryMeta?.barycenterHelper;
+      if (barycenterHelper?.position?.copy) {
+        barycenterHelper.position.copy(barycenterRaw);
+      }
+    }
+
     const focusBodyName = 'Sun';
     const focusRawPos = sunRenderRaw;
     const originOffset = focusRawPos.clone().multiplyScalar(-1);
@@ -428,11 +606,92 @@ export function registerSimulationTick(opts: {
       const rawPos = planetRawPositions.get(name);
       if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
       planet.setTrailRenderOffset(originOffset);
-      if (name !== 'Moon' && name !== 'Phobos' && name !== 'Deimos' && name !== 'Io' && name !== 'Europa' && name !== 'Ganymede' && name !== 'Callisto' && !holdTrails && !motionFreeze && rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
+      if (
+        name !== 'Moon' &&
+        name !== 'Phobos' &&
+        name !== 'Deimos' &&
+        name !== 'Io' &&
+        name !== 'Europa' &&
+        name !== 'Ganymede' &&
+        name !== 'Callisto' &&
+        !holdTrails &&
+        !motionFreeze &&
+        rawPos
+      ) {
+        const prevRaw = prevPlanetTrailRawPositions.get(name);
+        const renderRadius = Math.max(
+          1e-6,
+          planet.getRenderRadius() * Math.max(0.1, planet.mesh?.scale?.x ?? 1),
+        );
+        const trailProfile = getTrailSamplingProfile(name);
+        const threshold = Math.max(
+          renderRadius * trailProfile.substepThresholdRadiusFactor,
+          trailProfile.minSubstepDistance,
+        );
+        const inSubstepStabilizeWindow = performance.now() < trailSubstepStabilizeUntilMs;
+        let maxSubSteps = trailProfile.maxSubSteps;
+        let thresholdScale = 1;
+        if (opts.frameParams.mode === 'galactic') {
+          if (effectiveOrbitSpeedBoost >= 5) {
+            maxSubSteps = Math.min(maxSubSteps, 4);
+            thresholdScale = 2.1;
+          } else if (effectiveOrbitSpeedBoost >= 3) {
+            maxSubSteps = Math.min(maxSubSteps, 6);
+            thresholdScale = 1.6;
+          }
+        }
+        if (BINARY_PLUTO_SYSTEM.has(name)) {
+          // Binary pair: allocate denser sub-steps so helix/wobble trail stays continuous.
+          maxSubSteps = Math.max(maxSubSteps, 18);
+          thresholdScale = Math.min(thresholdScale, 0.55);
+        }
+        const effectiveThreshold = threshold * thresholdScale;
+        const inModeWarmupWindow = performance.now() < trailModeWarmupUntilMs;
+        if (prevRaw) {
+          const travelDist = rawPos.distanceTo(prevRaw);
+          if (!inSubstepStabilizeWindow && !inModeWarmupWindow && travelDist > effectiveThreshold) {
+            const segments = THREE.MathUtils.clamp(
+              Math.ceil(travelDist / effectiveThreshold),
+              1,
+              maxSubSteps,
+            );
+            const useRenderedPathSubstep =
+              opts.frameParams.mode === 'galactic' ||
+              (isClassicHighSpeed && INNER_PLANET_NAMES.has(name));
+            if (useRenderedPathSubstep) {
+              planet.addIntermediateTrailPointsFromRenderedPath?.({
+                prevRaw,
+                currentRaw: rawPos,
+                sunPoint: sunRenderRaw,
+                orbitSpeedBoost: effectiveOrbitSpeedBoost,
+                segments,
+                maxSubSteps,
+              });
+            } else {
+              planet.addIntermediateTrailPoints?.({
+                sunPoint: sunRenderRaw,
+                orbitSpeedBoost: effectiveOrbitSpeedBoost,
+                segments,
+                maxSubSteps,
+              });
+            }
+          }
+        }
+        const isClassicHighSpeedInner =
+          isClassicHighSpeed && INNER_PLANET_NAMES.has(name);
+        planet.pushTrailPoint(
+          rawPos,
+          sunRenderRaw,
+          effectiveOrbitSpeedBoost,
+          isClassicHighSpeedInner || inModeWarmupWindow,
+        );
+        prevPlanetTrailRawPositions.set(name, rawPos.clone());
+      }
     });
     if (holdTrails) {
       opts.sun.resetTrail?.();
       opts.planets.forEach((planet) => planet.resetTrail?.());
+      prevPlanetTrailRawPositions.clear();
       opts.state.pendingTrailFullResetFrames = pendingTrailResetFrames - 1;
       modeSwitchTrailHoldFrames = Math.max(0, modeSwitchTrailHoldFrames - 1);
     }
@@ -442,10 +701,20 @@ export function registerSimulationTick(opts: {
         if (name === 'Moon') return;
         if (name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
         const rawPos = planetRawPositions.get(name);
-        if (rawPos) planet.pushTrailPoint(rawPos, sunRenderRaw);
+        if (rawPos) {
+          const inModeWarmupWindow = performance.now() < trailModeWarmupUntilMs;
+          planet.pushTrailPoint(
+            rawPos,
+            sunRenderRaw,
+            effectiveOrbitSpeedBoost,
+            inModeWarmupWindow,
+          );
+          prevPlanetTrailRawPositions.set(name, rawPos.clone());
+        }
       });
       seedTrailsAfterRelease = false;
     }
+    wasInGalacticTrailDelay = inGalacticTrailDelay;
     const sunSceneWorldPos = opts.sun.mesh.getWorldPosition(new THREE.Vector3());
     // Default: no eclipse shadow attenuation.
     opts.planets.forEach((planet) => {
@@ -672,9 +941,12 @@ export function registerSimulationTick(opts: {
       }
     }
 
+    const followHoldUntilMs = Number(opts.state.followHoldUntilMs ?? 0);
+    const allowFollowReattach = now >= followHoldUntilMs;
     if (
       opts.cameraController.mode === 'global' &&
       (opts.frameParams.mode === 'galactic' || opts.cameraParams.lockSunCenter) &&
+      allowFollowReattach &&
       !(opts.engine as any).isCameraAnimating?.()
     ) {
       if ((opts.engine as any).getFollowTarget?.() !== opts.sun.mesh) opts.engine.setFollowTarget(opts.sun.mesh);

@@ -12,7 +12,9 @@ mkdir -p \
   "$BASE_DIR/jupiter" \
   "$BASE_DIR/saturn" \
   "$BASE_DIR/uranus" \
-  "$BASE_DIR/neptune"
+  "$BASE_DIR/neptune" \
+  "$BASE_DIR/pluto" \
+  "$BASE_DIR/charon"
 
 download() {
   local url="$1"
@@ -49,6 +51,8 @@ download "https://space.jpl.nasa.gov/tmaps/pix/jup0vss1.jpg" "$BASE_DIR/jupiter/
 download "https://space.jpl.nasa.gov/tmaps/pix/sat0fds1.jpg" "$BASE_DIR/saturn/albedo.jpg"
 download "https://space.jpl.nasa.gov/tmaps/pix/ura0fss1.jpg" "$BASE_DIR/uranus/albedo.jpg"
 download "https://space.jpl.nasa.gov/tmaps/pix/nep0fds1.jpg" "$BASE_DIR/neptune/albedo.jpg"
+download "https://space.jpl.nasa.gov/tmaps/pix/plu0rss1.jpg" "$BASE_DIR/pluto/albedo.jpg"
+download "https://space.jpl.nasa.gov/tmaps/pix/plu1rss1.jpg" "$BASE_DIR/charon/albedo.jpg"
 
 # Earth Blue Marble 3600x1800
 download "https://neo.gsfc.nasa.gov/servlet/RenderData?cs=rgb&format=JPEG&height=1800&si=526308&width=3600" "$BASE_DIR/earth/albedo.jpg"
