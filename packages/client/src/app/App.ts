@@ -59,6 +59,7 @@ import { setupLandingTicker } from "./setupLandingTicker.js";
 import { createLandingController } from "./createLandingController.js";
 import { createPlanetHoverLabel } from "./createPlanetHoverLabel.js";
 import { createFocusAutoSlowController } from "./createFocusAutoSlowController.js";
+import { createFocusBodyLabels } from "./createFocusBodyLabels.js";
 
 initializeFocusDebugFlag();
 
@@ -249,8 +250,31 @@ function applySpeedPreset(index: number) {
 function toggleSpeedPreset() {
   runtimeActions?.toggleSpeedPreset();
 }
+function isSpeedEscapeContext() {
+  return (
+    !firstPersonLandingState.active &&
+    !firstPersonLandingState.transitioning &&
+    Boolean(state.focus) &&
+    state.focus !== "Sun"
+  );
+}
+function handleSpeedButtonAction() {
+  if (isSpeedEscapeContext()) {
+    restoreSpeedAfterFocusAutoSlow();
+    setFocusBody("Sun");
+    goToDefaultSpaceView(850);
+    return;
+  }
+  toggleSpeedPreset();
+}
 
-const { gui, updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths } =
+const {
+  gui,
+  updateCameraBounds,
+  updateCameraDepthPrecision,
+  applySunVisualScale,
+  applyAdaptiveTrailLengths,
+} =
   createGuiAndVisuals({
     engine,
     sun,
@@ -354,6 +378,268 @@ const firstPersonLandingState = {
 const mainCanvas = engine.getRenderer().domElement as HTMLCanvasElement;
 const planetHoverLabel = createPlanetHoverLabel({ root: app, engine, hideDelayMs: 2000 });
 registerCleanup(() => planetHoverLabel.dispose());
+const moonBgmAudio = new Audio("/mp3/moon.mp3");
+moonBgmAudio.preload = "none";
+moonBgmAudio.volume = 0.5;
+moonBgmAudio.loop = true;
+const moonBgmPanel = document.createElement("div");
+moonBgmPanel.style.position = "fixed";
+moonBgmPanel.style.left = "50%";
+moonBgmPanel.style.bottom = "52px";
+moonBgmPanel.style.transform = "translate(-50%, 0)";
+moonBgmPanel.style.zIndex = "120";
+moonBgmPanel.style.width = "236px";
+moonBgmPanel.style.padding = "12px 12px 10px 12px";
+moonBgmPanel.style.border = "1px solid rgba(255,255,255,0.18)";
+moonBgmPanel.style.borderRadius = "14px";
+moonBgmPanel.style.background = "rgba(20,24,30,0.84)";
+moonBgmPanel.style.backdropFilter = "blur(2px)";
+moonBgmPanel.style.opacity = "0";
+moonBgmPanel.style.pointerEvents = "none";
+moonBgmPanel.style.transition = "opacity 220ms ease";
+moonBgmPanel.style.userSelect = "none";
+moonBgmPanel.style.boxShadow =
+  "0 6px 20px rgba(0,0,0,0.35), 0 1px 2px rgba(255,255,255,0.08) inset";
+
+const moonBgmTopRow = document.createElement("div");
+moonBgmTopRow.style.display = "flex";
+moonBgmTopRow.style.alignItems = "center";
+moonBgmTopRow.style.gap = "10px";
+moonBgmTopRow.style.minHeight = "36px";
+
+const moonBgmPlayButton = document.createElement("button");
+moonBgmPlayButton.type = "button";
+moonBgmPlayButton.style.width = "34px";
+moonBgmPlayButton.style.height = "34px";
+moonBgmPlayButton.style.border = "1px solid rgba(255,255,255,0.24)";
+moonBgmPlayButton.style.borderRadius = "999px";
+moonBgmPlayButton.style.background = "rgba(129,169,255,0.24)";
+moonBgmPlayButton.style.color = "#fff";
+moonBgmPlayButton.style.cursor = "pointer";
+moonBgmPlayButton.style.font = '700 13px/1 "Roboto Mono", "Roboto", monospace';
+moonBgmPlayButton.style.padding = "0";
+moonBgmPlayButton.style.flex = "0 0 34px";
+moonBgmPlayButton.style.display = "grid";
+moonBgmPlayButton.style.placeItems = "center";
+moonBgmPlayButton.style.touchAction = "manipulation";
+moonBgmPlayButton.style.outline = "none";
+moonBgmPlayButton.ariaLabel = "Toggle moon background music";
+
+const moonBgmProgressWrap = document.createElement("div");
+moonBgmProgressWrap.style.display = "flex";
+moonBgmProgressWrap.style.flexDirection = "column";
+moonBgmProgressWrap.style.flex = "1";
+moonBgmProgressWrap.style.minWidth = "0";
+moonBgmProgressWrap.style.gap = "5px";
+
+const moonBgmProgressTrack = document.createElement("div");
+moonBgmProgressTrack.style.position = "relative";
+moonBgmProgressTrack.style.width = "100%";
+moonBgmProgressTrack.style.height = "22px";
+moonBgmProgressTrack.style.borderRadius = "999px";
+moonBgmProgressTrack.style.overflow = "hidden";
+moonBgmProgressTrack.style.background = "rgba(255,255,255,0.12)";
+moonBgmProgressTrack.style.border = "1px solid rgba(255,255,255,0.20)";
+
+const moonBgmProgressFill = document.createElement("div");
+moonBgmProgressFill.style.position = "absolute";
+moonBgmProgressFill.style.left = "0";
+moonBgmProgressFill.style.top = "0";
+moonBgmProgressFill.style.bottom = "0";
+moonBgmProgressFill.style.width = "0%";
+moonBgmProgressFill.style.background =
+  "linear-gradient(90deg, rgba(146,182,255,0.95), rgba(206,224,255,0.95))";
+moonBgmProgressFill.style.transition = "width 120ms linear";
+
+const moonBgmTime = document.createElement("div");
+moonBgmTime.style.position = "absolute";
+moonBgmTime.style.left = "50%";
+moonBgmTime.style.top = "50%";
+moonBgmTime.style.transform = "translate(-50%, -50%)";
+moonBgmTime.style.color = "#fff";
+moonBgmTime.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
+moonBgmTime.style.opacity = "0.96";
+moonBgmTime.style.letterSpacing = "0.03em";
+moonBgmTime.style.fontVariantNumeric = "tabular-nums";
+moonBgmTime.style.textShadow = "0 1px 3px rgba(0,0,0,0.65)";
+moonBgmTime.textContent = "00:00 / 00:00";
+
+const moonBgmVolumeRow = document.createElement("div");
+moonBgmVolumeRow.style.display = "flex";
+moonBgmVolumeRow.style.alignItems = "center";
+moonBgmVolumeRow.style.gap = "6px";
+moonBgmVolumeRow.style.marginTop = "9px";
+moonBgmVolumeRow.style.minHeight = "20px";
+
+const moonBgmVolumeIcon = document.createElement("span");
+moonBgmVolumeIcon.textContent = "VOL";
+moonBgmVolumeIcon.style.color = "#fff";
+moonBgmVolumeIcon.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
+moonBgmVolumeIcon.style.opacity = "0.82";
+moonBgmVolumeIcon.style.width = "22px";
+moonBgmVolumeIcon.style.textAlign = "left";
+
+const moonBgmVolume = document.createElement("input");
+moonBgmVolume.type = "range";
+moonBgmVolume.min = "0";
+moonBgmVolume.max = "100";
+moonBgmVolume.step = "1";
+moonBgmVolume.value = "50";
+moonBgmVolume.style.flex = "1";
+moonBgmVolume.style.margin = "0";
+moonBgmVolume.style.cursor = "pointer";
+moonBgmVolume.style.height = "14px";
+moonBgmVolume.style.accentColor = "#9abfff";
+
+moonBgmProgressTrack.appendChild(moonBgmProgressFill);
+moonBgmProgressTrack.appendChild(moonBgmTime);
+moonBgmProgressWrap.appendChild(moonBgmProgressTrack);
+moonBgmTopRow.appendChild(moonBgmPlayButton);
+moonBgmTopRow.appendChild(moonBgmProgressWrap);
+moonBgmVolumeRow.appendChild(moonBgmVolumeIcon);
+moonBgmVolumeRow.appendChild(moonBgmVolume);
+moonBgmPanel.appendChild(moonBgmTopRow);
+moonBgmPanel.appendChild(moonBgmVolumeRow);
+app.appendChild(moonBgmPanel);
+moonBgmPanel.addEventListener("pointerdown", (ev) => {
+  ev.stopPropagation();
+});
+moonBgmPanel.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+});
+
+let moonBgmFadeRaf: number | null = null;
+const getMoonBgmTargetVolume = () =>
+  Math.max(0, Math.min(1, (Number(moonBgmVolume.value) || 0) / 100));
+const cancelMoonBgmFade = () => {
+  if (moonBgmFadeRaf !== null) {
+    cancelAnimationFrame(moonBgmFadeRaf);
+    moonBgmFadeRaf = null;
+  }
+};
+const formatMediaTime = (seconds: number) => {
+  const t = Math.max(0, Math.floor(Number(seconds) || 0));
+  const mm = Math.floor(t / 60);
+  const ss = t % 60;
+  return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+};
+const setMoonBgmPlayIcon = (paused: boolean) => {
+  moonBgmPlayButton.innerHTML = paused
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="display:block;pointer-events:none"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="display:block;pointer-events:none"><path fill="currentColor" d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>';
+};
+const updateMoonBgmUi = () => {
+  const duration = Number.isFinite(moonBgmAudio.duration) ? moonBgmAudio.duration : 0;
+  const current = Number.isFinite(moonBgmAudio.currentTime) ? moonBgmAudio.currentTime : 0;
+  const ratio = duration > 1e-6 ? Math.max(0, Math.min(1, current / duration)) : 0;
+  moonBgmProgressFill.style.width = `${(ratio * 100).toFixed(3)}%`;
+  setMoonBgmPlayIcon(moonBgmAudio.paused);
+  moonBgmTime.textContent = `${formatMediaTime(current)} / ${formatMediaTime(duration)}`;
+};
+const stopAndResetMoonBgm = () => {
+  cancelMoonBgmFade();
+  moonBgmAudio.pause();
+  moonBgmAudio.currentTime = 0;
+  moonBgmAudio.volume = getMoonBgmTargetVolume();
+  updateMoonBgmUi();
+};
+const fadeOutMoonBgmAndReset = (durationMs = 380) => {
+  if (moonBgmAudio.paused || moonBgmFadeRaf !== null) {
+    stopAndResetMoonBgm();
+    return;
+  }
+  const startVol = Math.max(0, moonBgmAudio.volume);
+  const startTs = performance.now();
+  const tick = (ts: number) => {
+    const t = Math.max(0, Math.min(1, (ts - startTs) / Math.max(1, durationMs)));
+    const nextVol = startVol * (1 - t);
+    moonBgmAudio.volume = nextVol;
+    if (t >= 1) {
+      moonBgmFadeRaf = null;
+      stopAndResetMoonBgm();
+      return;
+    }
+    moonBgmFadeRaf = requestAnimationFrame(tick);
+  };
+  moonBgmFadeRaf = requestAnimationFrame(tick);
+};
+const setMoonBgmPanelVisible = (visible: boolean) => {
+  moonBgmPanel.style.opacity = visible ? "1" : "0";
+  moonBgmPanel.style.pointerEvents = visible ? "auto" : "none";
+};
+
+moonBgmPlayButton.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  if (moonBgmAudio.paused) {
+    cancelMoonBgmFade();
+    moonBgmAudio.volume = getMoonBgmTargetVolume();
+    if (!moonBgmAudio.src) {
+      moonBgmAudio.src = "/mp3/moon.mp3";
+    }
+    if (moonBgmAudio.readyState < 2) {
+      moonBgmAudio.load();
+    }
+    const duration = Number.isFinite(moonBgmAudio.duration) ? moonBgmAudio.duration : 0;
+    if (duration > 1e-3 && moonBgmAudio.currentTime >= duration - 0.05) {
+      moonBgmAudio.currentTime = 0;
+    }
+    void moonBgmAudio.play().catch((err) => {
+      console.warn("[MoonBGM] play failed:", err);
+      updateMoonBgmUi();
+    });
+  } else {
+    moonBgmAudio.pause();
+  }
+});
+moonBgmVolume.addEventListener("input", () => {
+  const vol = Math.max(0, Math.min(1, (Number(moonBgmVolume.value) || 0) / 100));
+  if (!moonBgmAudio.paused && moonBgmFadeRaf === null) {
+    moonBgmAudio.volume = vol;
+  }
+});
+moonBgmAudio.addEventListener("timeupdate", updateMoonBgmUi);
+moonBgmAudio.addEventListener("loadedmetadata", updateMoonBgmUi);
+moonBgmAudio.addEventListener("play", updateMoonBgmUi);
+moonBgmAudio.addEventListener("pause", updateMoonBgmUi);
+moonBgmAudio.addEventListener("ended", updateMoonBgmUi);
+updateMoonBgmUi();
+registerCleanup(() => {
+  stopAndResetMoonBgm();
+  moonBgmPanel.remove();
+});
+const labelRaycaster = new THREE.Raycaster();
+const focusBodyLabels = createFocusBodyLabels({
+  root: app,
+  engine,
+  getWorldPoint: (name: string) => {
+    if (name === "Sun") return sun.mesh.position;
+    const body = planets.get(name);
+    return body?.getAxisTopWorldPoint?.(1.78) ?? body?.root?.position;
+  },
+  isVisible: (name: string) => {
+    const cam: any = engine.getCamera();
+    const targetBody = planets.get(name);
+    const targetPoint =
+      name === "Sun"
+        ? sun.mesh.position.clone()
+        : targetBody?.getAxisTopWorldPoint?.(1.55) ?? targetBody?.root?.position?.clone?.();
+    if (!cam || !targetPoint?.clone) return false;
+    const origin = cam.position.clone();
+    const dir = targetPoint.clone().sub(origin);
+    const dist = dir.length();
+    if (!Number.isFinite(dist) || dist < 1e-6) return true;
+    dir.multiplyScalar(1 / dist);
+    labelRaycaster.set(origin, dir);
+    labelRaycaster.far = dist + 1e-3;
+    const occluders = [sun.mesh, ...Array.from(planets.values()).map((p) => p.mesh)].filter(Boolean);
+    const hits = labelRaycaster.intersectObjects(occluders, false);
+    if (!hits.length) return true;
+    const hitObj = hits[0]?.object;
+    const targetMesh = name === "Sun" ? sun.mesh : targetBody?.mesh;
+    return hitObj === targetMesh;
+  },
+});
+registerCleanup(() => focusBodyLabels.dispose());
 const LANDING_MODE_ORBIT_SPEED_BOOST = 0.005;
 const DEFAULT_SPACE_VIEW_OVERRIDE = {
   enabled: true,
@@ -520,14 +806,19 @@ function getDefaultSpaceViewPose() {
 }
 
 function goToDefaultSpaceView(durationMs = 900) {
-  enterGlobalMode(0);
+  enterGlobalMode(0, false);
   const { pos, target } = getDefaultSpaceViewPose();
   (engine as any).animateCameraTo(pos, target, Math.max(1, durationMs));
 }
 
-function enterGlobalMode(durationMs = 650) {
+function enterGlobalMode(durationMs = 650, immediatePoseSnap = true) {
+  planets.forEach((planet) => planet.setAxisGuideVisible?.(false));
+  planetHoverLabel.hide?.();
+  focusBodyLabels.setEnabled(true);
+  focusBodyLabels.clear();
   enterGlobalModeAction({
     durationMs,
+    immediatePoseSnap,
     cameraController,
     engine,
     sun,
@@ -542,7 +833,73 @@ function getFocusBodyRenderRadius(bodyName: string) {
   return getFocusBodyRenderRadiusAction(bodyName, sun, planets);
 }
 
+function updateFocusedPlanetAxisGuide(bodyName: string) {
+  planets.forEach((planet) => planet.setAxisGuideVisible?.(false));
+  if (!bodyName || bodyName === "Sun") return;
+  const satelliteBodies = new Set([
+    "Moon",
+    "Phobos",
+    "Deimos",
+    "Io",
+    "Europa",
+    "Ganymede",
+    "Callisto",
+    "Charon",
+  ]);
+  if (satelliteBodies.has(bodyName)) return;
+  planets.get(bodyName)?.setAxisGuideVisible?.(true);
+}
+
+function formatHoverPhysicalInfo(bodyName: string) {
+  const body = planets.get(bodyName);
+  const elements = (body as any)?.elements ?? (ORBITAL_DATA as any)?.[bodyName];
+  const radiusMeters = Number((body as any)?.radiusMeters ?? 0);
+  const semiMajorAu = Number(elements?.a ?? 0);
+  const eccentricity = Number(elements?.e ?? 0);
+  const inclinationDeg = Number(elements?.i ?? 0) * (180 / Math.PI);
+  const axialTiltDeg = Number(elements?.axialTilt ?? 0);
+  const periodSec = Number(elements?.period ?? 0);
+  const rotationHours = Number(elements?.rotationPeriod ?? 0);
+  const radiusKm = radiusMeters > 0 ? radiusMeters / 1000 : 0;
+  const diameterKm = radiusKm * 2;
+  const periodDays = periodSec > 0 ? periodSec / 86400 : 0;
+  const periodYears = periodDays > 0 ? periodDays / 365.256 : 0;
+  const rotAbs = Math.abs(rotationHours);
+  const rotText = rotAbs > 0 ? `${rotAbs.toFixed(rotAbs >= 100 ? 0 : 1)} h` : "-";
+  const rotDir = rotationHours < 0 ? "retrograde" : "prograde";
+  const periodText =
+    periodYears >= 1 ? `${periodYears.toFixed(periodYears >= 100 ? 0 : 2)} y` : `${periodDays.toFixed(1)} d`;
+  const lines = [
+    `${bodyName}`,
+    `Radius: ${radiusKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km`,
+    `Diameter: ${diameterKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km`,
+    `Orbit period: ${periodText}`,
+    `Rotation: ${rotText} (${rotDir})`,
+    `Semi-major axis: ${semiMajorAu.toFixed(3)} AU`,
+    `Eccentricity: ${eccentricity.toFixed(3)}`,
+    `Inclination: ${inclinationDeg.toFixed(2)} deg`,
+    `Axial tilt: ${axialTiltDeg.toFixed(2)} deg`,
+  ];
+  if (bodyName === "Moon") {
+    lines.push("BGM: moon.mp3");
+  }
+  return lines.join("\n");
+}
+
+function getFocusLabelTargets(bodyName: string) {
+  if (!bodyName || bodyName === "Sun") return [] as string[];
+  const satellitesByBody: Record<string, string[]> = {
+    Earth: ["Moon"],
+    Mars: ["Phobos", "Deimos"],
+    Jupiter: ["Io", "Europa", "Ganymede", "Callisto"],
+    Pluto: ["Charon"],
+  };
+  const targets = [bodyName, ...(satellitesByBody[bodyName] ?? [])];
+  return targets.filter((name) => planets.has(name));
+}
+
 function setFocusBody(nextBodyName: string) {
+  const prevFocus = String(state.focus || "");
   const resolved = setFocusBodyAction({
     nextBodyName,
     planets,
@@ -550,6 +907,18 @@ function setFocusBody(nextBodyName: string) {
     gui,
     cameraController,
   });
+  updateFocusedPlanetAxisGuide(resolved);
+  if (prevFocus === "Moon" && resolved !== "Moon") {
+    fadeOutMoonBgmAndReset();
+    setMoonBgmPanelVisible(false);
+  }
+  if (!resolved || resolved === "Sun") {
+    planetHoverLabel.hide?.();
+    focusBodyLabels.setEnabled(true);
+    fadeOutMoonBgmAndReset();
+    setMoonBgmPanelVisible(false);
+  }
+  focusBodyLabels.setTargets(getFocusLabelTargets(resolved));
   return resolved;
 }
 (globalThis as any).setFocusBody = setFocusBody;
@@ -557,6 +926,29 @@ function setFocusBody(nextBodyName: string) {
 const focusAutoSlowController = createFocusAutoSlowController({
   firstPersonLandingState,
   getFocusBodyRenderRadius,
+  getFocusBodyOrbitPeriodSec: (bodyName: string) =>
+    Number(
+      planets.get(bodyName)?.elements?.period ??
+        ORBITAL_DATA[bodyName as keyof typeof ORBITAL_DATA]?.period ??
+        ORBITAL_DATA.Earth.period,
+    ),
+  getFocusClickSlowOrbitBoost: (bodyName: string) => {
+    const targetSecondsPerDay = 12.5;
+    const targetDaysPerSecond = 1 / targetSecondsPerDay;
+    const targetOrbitMult = targetDaysPerSecond * 86400;
+    const orbitVisibilityBoost = Math.max(0.1, Number(timeParams.orbitVisibilityBoost ?? 8));
+    const targetOrbitProfileBoost = targetOrbitMult / orbitVisibilityBoost;
+    const unitOrbitProfileBoost = getPlanetOrbitBoost(
+      bodyName,
+      1,
+      BASE_VISUAL_SPEED,
+      timeParams.orbitSpeedContrast,
+    );
+    if (!Number.isFinite(unitOrbitProfileBoost) || unitOrbitProfileBoost <= 1e-8) {
+      return SPEED_PRESETS[ulSpeedPresetIndex >= 0 ? ulSpeedPresetIndex : 0]?.value ?? 0.06;
+    }
+    return targetOrbitProfileBoost / unitOrbitProfileBoost;
+  },
   applySpeedPreset,
   getSpeedPresetIndex: () => runtimeActions?.getSpeedPresetIndex?.() ?? -1,
   timeParams,
@@ -565,6 +957,11 @@ const focusAutoSlowController = createFocusAutoSlowController({
   getFrameMode: () => frameParams.mode,
   mSpeedPresetIndex,
   ulSpeedPresetIndex,
+  ulOrbitSpeedValue:
+    SPEED_PRESETS[ulSpeedPresetIndex >= 0 ? ulSpeedPresetIndex : 0]?.value ?? 0.06,
+  ulRotationSpeedValue: getRotationSpeedBoostForOrbitBoost(
+    SPEED_PRESETS[ulSpeedPresetIndex >= 0 ? ulSpeedPresetIndex : 0]?.value ?? 0.06,
+  ),
 });
 const focusAutoSlowState = focusAutoSlowController.state;
 const restoreSpeedAfterFocusAutoSlow =
@@ -574,8 +971,16 @@ const armFocusAutoSlow = focusAutoSlowController.armFocusAutoSlow;
 function focusCameraOnBody(bodyName: string, durationMs = 700) {
   if (bodyName === "Sun") {
     restoreSpeedAfterFocusAutoSlow();
+    updateFocusedPlanetAxisGuide("Sun");
+    planetHoverLabel.hide?.();
+    focusBodyLabels.setEnabled(true);
+    focusBodyLabels.clear();
+    fadeOutMoonBgmAndReset();
+    setMoonBgmPanelVisible(false);
   } else {
     armFocusAutoSlow(bodyName);
+    updateFocusedPlanetAxisGuide(bodyName);
+    focusBodyLabels.setTargets(getFocusLabelTargets(bodyName));
   }
   focusCameraOnBodyAction({
     bodyName,
@@ -650,7 +1055,7 @@ registerCleanup(setupCornerGizmoIfDesktop({
 }));
 hud = createHud({
   root: app,
-  onToggleSpeed: () => toggleSpeedPreset(),
+  onToggleSpeed: () => handleSpeedButtonAction(),
   onToggleMode: () => toggleFrameMode(),
   onFit: () => fitSolarSystem(),
   onDemoAction: () => runDemoCameraAction(),
@@ -709,8 +1114,22 @@ const input = createInput({
   },
   onHover: (hit) => {
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
-    if (!hit || hit.type !== 'planet' || !hit.name) return;
-    planetHoverLabel.show(hit.name, hit.point);
+    if (!hit || hit.type !== "planet" || !hit.name) {
+      planetHoverLabel.hide?.();
+      focusBodyLabels.setEnabled(true);
+      return;
+    }
+    const focusActive = Boolean(state.focus) && state.focus !== "Sun";
+    if (focusActive && hit.name !== state.focus) {
+      planetHoverLabel.hide?.();
+      focusBodyLabels.setEnabled(true);
+      return;
+    }
+    const text = focusActive ? formatHoverPhysicalInfo(hit.name) : hit.name;
+    const body = planets.get(hit.name);
+    const anchorPoint = body?.getAxisTopWorldPoint?.(1.42) ?? hit.point;
+    focusBodyLabels.setEnabled(!focusActive);
+    planetHoverLabel.show(text, anchorPoint, { hideDelayMs: focusActive ? null : 2000 });
   },
   onWheel: (ev) => {
     if (!firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
@@ -726,6 +1145,25 @@ spaceBackground.setRenderMode('dome');
 spaceBackground.setFrameMode(frameParams.mode);
 goToDefaultSpaceView();
 applySpeedPreset(initialClampedSpeedPresetIndex);
+registerCleanup(engine.onTick(() => updateCameraDepthPrecision()));
+registerCleanup(engine.onTick(() => focusBodyLabels.update()));
+registerCleanup(
+  engine.onTick(() => {
+    const isMoonFocus = state.focus === "Moon" && !firstPersonLandingState.active;
+    if (!isMoonFocus) {
+      setMoonBgmPanelVisible(false);
+      if (!moonBgmAudio.paused || moonBgmFadeRaf !== null) fadeOutMoonBgmAndReset();
+      return;
+    }
+    setMoonBgmPanelVisible(true);
+    updateMoonBgmUi();
+  }),
+);
+registerCleanup(
+  engine.onTick(() => {
+    hud?.setSpeedOverride?.(isSpeedEscapeContext() ? "ESC" : null);
+  }),
+);
 
 const { sync } = startSyncAndSimulation({
   engine,
@@ -755,6 +1193,8 @@ registerCleanup(
     engine,
     camera,
     sun,
+    cameraController,
+    getFocusBodyName: () => String(state.focus || ""),
     hud: () => hud,
     planets: () => planets,
     firstPersonLandingState,
@@ -773,6 +1213,8 @@ registerCleanup(
     applyAdaptiveTrailLengths,
     applyDemoFrameMode,
     applySpeedPreset,
+    mSpeedPresetIndex,
+    onFocusEscapeToSun: () => setFocusBody("Sun"),
     goToDefaultSpaceView,
   }),
 );

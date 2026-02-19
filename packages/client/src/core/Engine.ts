@@ -55,7 +55,8 @@ export class Engine {
     this.container = container;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x000000);
-    this.camera = new THREE.PerspectiveCamera(60, 1, 1e-6, 1e16);
+    // Use sane default clipping planes to avoid depth precision collapse.
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200000);
     this.camera.position.set(0, 0, 3 * 1.495978707e11);
     // WebGPU PostProcessing(Bloom) passes can fail when log-depth writes frag_depth
     // without depth-stencil attachment. Keep depth mode standard for stable PP chain.

@@ -171,8 +171,8 @@ export class Planet {
 
   private createAxisLine() {
     const positions = new Float32Array([
-      0, 1.0, 0,   0, 1.45, 0,
-      0, -1.0, 0,  0, -1.45, 0
+      0, 1.0, 0,   0, 1.225, 0,
+      0, -1.0, 0,  0, -1.225, 0
     ]);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -841,6 +841,20 @@ export class Planet {
   setAxisGuideVisible(visible: boolean) {
     if (!this.axisLine) return;
     this.axisLine.visible = Boolean(visible);
+  }
+  getAxisTopWorldPoint(offsetScale = 1.35) {
+    const worldQ = new THREE.Quaternion();
+    this.tiltPivot.getWorldQuaternion(worldQ);
+    const axisDir = new THREE.Vector3(0, 1, 0).applyQuaternion(worldQ).normalize();
+    const center = this.root.getWorldPosition(new THREE.Vector3());
+    const scale = Math.max(0.1, this.mesh?.scale?.x ?? 1);
+    const dist = Math.max(1e-6, this.radius * scale * offsetScale);
+    return center.add(axisDir.multiplyScalar(dist));
+  }
+  getAxisWorldDirection() {
+    const worldQ = new THREE.Quaternion();
+    this.tiltPivot.getWorldQuaternion(worldQ);
+    return new THREE.Vector3(0, 1, 0).applyQuaternion(worldQ).normalize();
   }
   alignAxisGuideToScreenVertical(camera: any) {
     if (!this.axisLine || !camera || !this.tiltPivot) return;

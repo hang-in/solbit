@@ -133,6 +133,44 @@ export function createHudOverlay(opts: {
   speedBtn.style.font = '800 12px/1 "Roboto Condensed", "Roboto", sans-serif';
   speedBtn.style.cursor = 'pointer';
   speedBtn.textContent = 'L';
+  let speedOverrideLabel: string | null = null;
+
+  const applySpeedButtonVisual = (symbol: string) => {
+    speedBtn.style.borderColor =
+      symbol === 'ESC'
+        ? 'rgba(255, 208, 120, 0.82)'
+        : symbol === 'UH'
+        ? 'rgba(255, 94, 156, 0.82)'
+        : symbol === 'H'
+        ? 'rgba(255, 128, 128, 0.75)'
+        : symbol === 'M'
+          ? 'rgba(255, 214, 122, 0.75)'
+          : symbol === 'L'
+            ? 'rgba(88, 191, 255, 0.6)'
+            : 'rgba(160, 200, 255, 0.65)';
+    speedBtn.style.background =
+      symbol === 'ESC'
+        ? 'rgba(98, 66, 18, 0.9)'
+        : symbol === 'UH'
+        ? 'rgba(120, 18, 78, 0.88)'
+        : symbol === 'H'
+        ? 'rgba(106, 20, 20, 0.84)'
+        : symbol === 'M'
+          ? 'rgba(110, 78, 18, 0.84)'
+          : symbol === 'L'
+            ? 'rgba(17, 60, 84, 0.82)'
+            : 'rgba(14, 36, 74, 0.84)';
+    speedBtn.style.color =
+      symbol === 'ESC'
+        ? '#ffe5b4'
+        : symbol === 'UH'
+          ? '#ffd2ef'
+          : symbol === 'H'
+            ? '#ffd1d1'
+            : symbol === 'M'
+              ? '#ffeab8'
+              : '#b7e7ff';
+  };
   const onSpeedClick = (ev: MouseEvent) => {
     ev.stopPropagation();
     opts.onToggleSpeed();
@@ -195,7 +233,7 @@ export function createHudOverlay(opts: {
   brandWord.style.backgroundClip = 'text';
   brandWord.style.font = '700 15px/1 "Roboto Mono", "Roboto", monospace';
   const brandVersion = document.createElement('span');
-  brandVersion.textContent = `v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}b`;
+  brandVersion.textContent = `v${typeof __SOLBIT_ROOT_VERSION__ === 'string' ? __SOLBIT_ROOT_VERSION__ : '0.0.0'}`;
   brandVersion.style.color = 'rgba(255, 205, 145, 0.92)';
   brandVersion.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
   brandVersion.style.letterSpacing = '0.06em';
@@ -222,35 +260,13 @@ export function createHudOverlay(opts: {
     },
     setSpeed(preset: SpeedPreset) {
       const symbol = preset.symbol ?? 'L';
-      speedBtn.textContent = symbol;
-      speedBtn.style.borderColor =
-        symbol === 'UH'
-          ? 'rgba(255, 94, 156, 0.82)'
-          : symbol === 'H'
-          ? 'rgba(255, 128, 128, 0.75)'
-          : symbol === 'M'
-            ? 'rgba(255, 214, 122, 0.75)'
-            : symbol === 'L'
-              ? 'rgba(88, 191, 255, 0.6)'
-              : 'rgba(160, 200, 255, 0.65)';
-      speedBtn.style.background =
-        symbol === 'UH'
-          ? 'rgba(120, 18, 78, 0.88)'
-          : symbol === 'H'
-          ? 'rgba(106, 20, 20, 0.84)'
-          : symbol === 'M'
-            ? 'rgba(110, 78, 18, 0.84)'
-            : symbol === 'L'
-              ? 'rgba(17, 60, 84, 0.82)'
-              : 'rgba(14, 36, 74, 0.84)';
-      speedBtn.style.color =
-        symbol === 'UH'
-          ? '#ffd2ef'
-          : symbol === 'H'
-            ? '#ffd1d1'
-            : symbol === 'M'
-              ? '#ffeab8'
-              : '#b7e7ff';
+      speedBtn.textContent = speedOverrideLabel ?? symbol;
+      applySpeedButtonVisual(speedOverrideLabel ?? symbol);
+    },
+    setSpeedOverride(label: string | null) {
+      speedOverrideLabel = label && label.trim() ? label.trim().toUpperCase() : null;
+      speedBtn.textContent = speedOverrideLabel ?? speedBtn.textContent;
+      applySpeedButtonVisual(speedOverrideLabel ?? speedBtn.textContent);
     },
     setFps(value: number) {
       fpsBadge.textContent = `${Math.max(0, Math.floor(value || 0))}`;
