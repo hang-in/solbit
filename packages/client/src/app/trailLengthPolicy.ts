@@ -18,6 +18,10 @@ function getGalacticSunTrailModeMult(orbitSpeedBoost: number) {
   return orbitSpeedBoost >= 0.5 && orbitSpeedBoost < 2 ? 5 : 1; // M only
 }
 
+function getGalacticHighSpeedHalfMult(orbitSpeedBoost: number) {
+  return orbitSpeedBoost >= 2 ? 0.5 : 1;
+}
+
 export function getPlanetTrailLengthByMode(params: {
   mode: TrailMode;
   name: string;
@@ -40,7 +44,8 @@ export function getPlanetTrailLengthByMode(params: {
   const galacticPlanetTrailLength =
     trailLength *
     getGalacticTrailLengthFactor(orbitSpeedBoost) *
-    getGalacticPlanetTrailModeMult(orbitSpeedBoost);
+    getGalacticPlanetTrailModeMult(orbitSpeedBoost) *
+    getGalacticHighSpeedHalfMult(orbitSpeedBoost);
   let len = getAdaptiveTrailLength(
     name,
     galacticPlanetTrailLength,
@@ -71,6 +76,7 @@ export function getSunTrailLengthByMode(params: {
     trailLength *
     getGalacticTrailLengthFactor(orbitSpeedBoost) *
     getGalacticSunTrailModeMult(orbitSpeedBoost) *
+    getGalacticHighSpeedHalfMult(orbitSpeedBoost) *
     2;
   return Math.max(64, Math.floor(Math.max(64, Math.floor(galacticSunTrailLength)) * 3));
 }

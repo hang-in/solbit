@@ -11,6 +11,7 @@ export function createFocusBodyLabels(opts: {
   const labels = new Map<string, HTMLDivElement>();
   let targets: string[] = [];
   let enabled = true;
+  let hiddenName: string | null = null;
 
   const ensureLabel = (name: string) => {
     const found = labels.get(name);
@@ -57,6 +58,10 @@ export function createFocusBodyLabels(opts: {
     targets.forEach((name) => {
       const label = labels.get(name);
       if (!label) return;
+      if (hiddenName && name === hiddenName) {
+        label.style.opacity = "0";
+        return;
+      }
       if (opts.isVisible && !opts.isVisible(name)) {
         label.style.opacity = "0";
         return;
@@ -81,6 +86,7 @@ export function createFocusBodyLabels(opts: {
 
   const clear = () => {
     targets = [];
+    hiddenName = null;
     hideAll();
   };
 
@@ -89,11 +95,17 @@ export function createFocusBodyLabels(opts: {
     if (!enabled) hideAll();
   };
 
+  const setHiddenName = (name: string | null) => {
+    hiddenName = name && name.trim() ? name.trim() : null;
+    if (!enabled) return;
+    update();
+  };
+
   const dispose = () => {
     labels.forEach((el) => el.remove());
     labels.clear();
     targets = [];
   };
 
-  return { setTargets, update, clear, dispose, setEnabled };
+  return { setTargets, update, clear, dispose, setEnabled, setHiddenName };
 }

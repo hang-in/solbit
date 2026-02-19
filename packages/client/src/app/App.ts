@@ -1030,19 +1030,25 @@ const input = createInput({
     if (firstPersonLandingState.active || firstPersonLandingState.transitioning) return;
     if (!hit || hit.type !== "planet" || !hit.name) {
       planetHoverLabel.hide?.();
+      focusBodyLabels.setHiddenName?.(null);
       focusBodyLabels.setEnabled(true);
       return;
     }
     const focusActive = Boolean(state.focus) && state.focus !== "Sun";
-    if (focusActive && hit.name !== state.focus) {
-      planetHoverLabel.hide?.();
-      focusBodyLabels.setEnabled(true);
-      return;
+    if (focusActive) {
+      const allowedTargets = new Set(getFocusLabelTargets(String(state.focus || "")));
+      if (!allowedTargets.has(hit.name)) {
+        planetHoverLabel.hide?.();
+        focusBodyLabels.setHiddenName?.(null);
+        focusBodyLabels.setEnabled(true);
+        return;
+      }
     }
     const text = focusActive ? formatHoverPhysicalInfo(hit.name) : hit.name;
     const body = planets.get(hit.name);
     const anchorPoint = body?.getAxisTopWorldPoint?.(1.42) ?? hit.point;
-    focusBodyLabels.setEnabled(!focusActive);
+    focusBodyLabels.setEnabled(true);
+    focusBodyLabels.setHiddenName?.(focusActive ? hit.name : null);
     planetHoverLabel.show(text, anchorPoint, { hideDelayMs: focusActive ? null : 2000 });
   },
   onWheel: (ev) => {
