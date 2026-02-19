@@ -27,7 +27,14 @@ export function getPlanetTrailLengthByMode(params: {
 }) {
   const { mode, name, trailLength, orbitSpeedBoost, getGalacticTrailLengthFactor } = params;
   if (mode !== "galactic") {
-    return getAdaptiveTrailLength(name, trailLength, orbitSpeedBoost);
+    let len = getAdaptiveTrailLength(name, trailLength, orbitSpeedBoost);
+    const isMercuryMSpeed =
+      name === "Mercury" &&
+      Math.abs(orbitSpeedBoost - 0.5) <= 0.14;
+    if (isMercuryMSpeed) {
+      len = Math.max(64, Math.floor(len * 1.2));
+    }
+    return len;
   }
 
   const galacticPlanetTrailLength =

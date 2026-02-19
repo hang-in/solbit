@@ -128,8 +128,12 @@ export function registerSimulationTick(opts: {
 
   const planetRawPositions = new Map<string, any>();
   const prevPlanetTrailRawPositions = new Map<string, any>();
+  const trailSubstepLatch = new Map<string, boolean>();
 
   opts.engine.onTick((dt: number) => {
+    const rawDtMs = Math.max(0, Number(dt || 0));
+    const clampedDtMs = Math.min(rawDtMs, 120);
+    const largeFrameGap = rawDtMs > 160;
     const motionFreeze = Boolean(opts.isMotionFreezeActive?.());
     const effectiveOrbitSpeedBoost = motionFreeze ? 0 : opts.timeParams.orbitSpeedBoost;
     const effectiveRotationSpeedBoost = motionFreeze ? 0 : Math.max(0, opts.timeParams.rotationSpeedBoost ?? 1);
@@ -206,11 +210,19 @@ export function registerSimulationTick(opts: {
       opts.planets.forEach((planet) => planet.resetTrail?.());
       prevPlutoBarycenterRaw = null;
     }
-    if (focusCameraEnabled) opts.cameraController.tickFocusGrace(dt);
+    if (focusCameraEnabled) opts.cameraController.tickFocusGrace(clampedDtMs);
     const targetSyncedTime = opts.sync.getSyncedTime();
-    const deltaSimSeconds = Math.max(0, dt / 1000) * opts.engine.getTimeScale();
+    const deltaSimSeconds = Math.max(0, clampedDtMs / 1000) * opts.engine.getTimeScale();
+    const nowPerf = performance.now();
+    const syncHoldUntilMs = Math.max(0, Number(opts.state.syncCatchupHoldUntilMs ?? 0));
+    const syncMaxStepMs = Math.max(1, Number(opts.state.syncCatchupMaxStepMs ?? 22));
+    const syncDeltaMs = targetSyncedTime - visualEpochMs;
+    const syncPullMs =
+      nowPerf < syncHoldUntilMs
+        ? 0
+        : THREE.MathUtils.clamp(syncDeltaMs * 0.02, -syncMaxStepMs, syncMaxStepMs);
     visualEpochMs += deltaSimSeconds * 1000;
-    visualEpochMs += (targetSyncedTime - visualEpochMs) * 0.02;
+    visualEpochMs += syncPullMs;
     const galacticEpochMs = visualEpochMs * galacticCurveTimeScale;
 
     opts.state.syncedTime = visualEpochMs;
@@ -230,7 +242,7 @@ export function registerSimulationTick(opts: {
     );
 
     const sunWorldPos = opts.sun.mesh.position.clone();
-    const blendK = 1 - Math.exp(-Math.max(0, dt) / 320);
+    const blendK = 1 - Math.exp(-clampedDtMs / 320);
     const targetBlend = opts.frameParams.mode === 'galactic' ? 1 : 0;
     renderFrameBlend = THREE.MathUtils.lerp(renderFrameBlend, targetBlend, blendK);
     if (modeSwitchTrailHoldUntilSettled && Math.abs(renderFrameBlend - targetBlend) <= 0.015) {
@@ -262,9 +274,9 @@ export function registerSimulationTick(opts: {
       opts.sun.pushTrailPoint(sunRenderRaw);
     }
 
-    const now = performance.now();
+    const now = nowPerf;
     frames += 1;
-    acc += dt;
+    acc += clampedDtMs;
     if (now - last > 500) {
       opts.state.fps = Math.round((frames / acc) * 1000);
       frames = 0;
@@ -318,14 +330,19 @@ export function registerSimulationTick(opts: {
       const spinOrbitBoost = getOuterPlanetSpinOrbitBoost(name, orbitProfileBoost);
       const isClassicHighSpeedInner =
         isClassicHighSpeed && INNER_PLANET_NAMES.has(name);
+      const isMercuryMSpeed =
+        name === 'Mercury' &&
+        opts.frameParams.mode === 'cinematic' &&
+        Math.abs(effectiveOrbitSpeedBoost - 0.5) <= 0.14;
       planet.updateAtTime(visualEpochMs, sunRenderRaw, {
         ...planetParams,
         deferTrailUpdate: true,
         orbitProfileBoost,
         orbitDistanceMultiplier: opts.getOrbitDistanceMultiplier(name, opts.cineParams.distanceScaleFactor),
         // Classic H inner planets: prioritize circular stability over stylized bend.
-        trailCurvature: isClassicHighSpeedInner ? 0 : planetParams.trailCurvature,
-        trailSunWeight: isClassicHighSpeedInner ? 0 : planetParams.trailSunWeight,
+        // Mercury M: disable bend for stable circular trail appearance.
+        trailCurvature: (isClassicHighSpeedInner || isMercuryMSpeed) ? 0 : planetParams.trailCurvature,
+        trailSunWeight: (isClassicHighSpeedInner || isMercuryMSpeed) ? 0 : planetParams.trailSunWeight,
         trailDamping: isClassicHighSpeedInner ? 1 : planetParams.trailDamping,
         // Keep spin/orbit relation stable for each body:
         // spinsPerOrbit ~= (orbitalPeriod / rotationPeriod) * PLANET_ROTATION_SCALE
@@ -734,6 +751,11 @@ export function registerSimulationTick(opts: {
           maxSubSteps = Math.max(maxSubSteps, 24);
           thresholdScale = Math.min(thresholdScale, 0.4);
         }
+        if (largeFrameGap) {
+          // Browser tab restore / frame hitch: oversample and lower threshold to avoid polygon spikes.
+          maxSubSteps = Math.max(maxSubSteps, 24);
+          thresholdScale = Math.min(thresholdScale, 0.42);
+        }
         if (lowFpsMobileTrailStabilize) {
           // Mobile low-FPS: oversample to avoid frame-time dependent zig-zag artifacts.
           maxSubSteps = Math.max(maxSubSteps, 36);
@@ -742,14 +764,39 @@ export function registerSimulationTick(opts: {
         const effectiveThreshold = threshold * thresholdScale;
         const inModeWarmupWindow = performance.now() < trailModeWarmupUntilMs;
         const isBinaryBody = BINARY_PLUTO_SYSTEM.has(name);
+        const isMercuryMSpeed =
+          name === 'Mercury' &&
+          opts.frameParams.mode === 'cinematic' &&
+          Math.abs(effectiveOrbitSpeedBoost - 0.5) <= 0.14;
         if (prevRaw) {
           const travelDist = rawPos.distanceTo(prevRaw);
-          if (!inSubstepStabilizeWindow && !inModeWarmupWindow && travelDist > effectiveThreshold) {
+          const wasSubstepLatched = Boolean(trailSubstepLatch.get(name));
+          const enterThreshold = effectiveThreshold;
+          const isMSpeedLike =
+            opts.frameParams.mode === 'cinematic' &&
+            Math.abs(effectiveOrbitSpeedBoost - 0.5) <= 0.14;
+          const exitThreshold =
+            name === 'Mercury' && isMSpeedLike
+              ? effectiveThreshold * 0.75
+              : effectiveThreshold * 0.82;
+          const wantsSubstep =
+            !inSubstepStabilizeWindow &&
+            !inModeWarmupWindow &&
+            (
+              isMercuryMSpeed ||
+              (wasSubstepLatched
+                ? travelDist > exitThreshold
+                : travelDist > enterThreshold)
+            );
+          trailSubstepLatch.set(name, wantsSubstep);
+          if (wantsSubstep) {
             const segments = THREE.MathUtils.clamp(
               Math.ceil(travelDist / effectiveThreshold),
               1,
               maxSubSteps,
             );
+            const mercuryMinSegments = name === 'Mercury' && isMSpeedLike ? 5 : 1;
+            const stableSegments = Math.max(mercuryMinSegments, segments);
             const useRenderedPathSubstep =
               isBinaryBody ||
               lowFpsMobileTrailStabilize ||
@@ -761,14 +808,14 @@ export function registerSimulationTick(opts: {
                 currentRaw: rawPos,
                 sunPoint: sunRenderRaw,
                 orbitSpeedBoost: effectiveOrbitSpeedBoost,
-                segments,
+                segments: stableSegments,
                 maxSubSteps,
               });
             } else {
               planet.addIntermediateTrailPoints?.({
                 sunPoint: sunRenderRaw,
                 orbitSpeedBoost: effectiveOrbitSpeedBoost,
-                segments,
+                segments: stableSegments,
                 maxSubSteps,
               });
             }

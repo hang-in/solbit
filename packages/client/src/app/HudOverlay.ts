@@ -210,6 +210,36 @@ export function createHudOverlay(opts: {
   modeRow.appendChild(modeLabel);
   modeRow.appendChild(modeBtn);
 
+  const demoRow = document.createElement('div');
+  demoRow.style.display = opts.onDemoAction ? 'flex' : 'none';
+  demoRow.style.alignItems = 'center';
+  demoRow.style.justifyContent = 'flex-end';
+  demoRow.style.gap = '8px';
+  const demoLabel = document.createElement('div');
+  demoLabel.textContent = 'DEMO';
+  demoLabel.style.color = 'rgba(205, 232, 255, 0.95)';
+  demoLabel.style.font = '700 10px/1 "Roboto Mono", "Roboto", monospace';
+  demoLabel.style.letterSpacing = '0.06em';
+  const demoBtn = document.createElement('button');
+  demoBtn.title = 'Run Cinematic Demo';
+  demoBtn.setAttribute('aria-label', 'Run Cinematic Demo');
+  demoBtn.style.width = '44px';
+  demoBtn.style.height = '44px';
+  demoBtn.style.border = '1px solid rgba(152, 213, 255, 0.68)';
+  demoBtn.style.borderRadius = '999px';
+  demoBtn.style.background = 'rgba(22, 57, 89, 0.86)';
+  demoBtn.style.color = '#d8efff';
+  demoBtn.style.font = '800 12px/1 "Roboto Condensed", "Roboto", sans-serif';
+  demoBtn.style.cursor = 'pointer';
+  demoBtn.textContent = 'D';
+  const onDemoClick = (ev: MouseEvent) => {
+    ev.stopPropagation();
+    opts.onDemoAction?.();
+  };
+  demoBtn.addEventListener('click', onDemoClick);
+  demoRow.appendChild(demoLabel);
+  demoRow.appendChild(demoBtn);
+
   const brandRow = document.createElement('div');
   brandRow.style.display = 'flex';
   brandRow.style.alignItems = 'center';
@@ -244,6 +274,7 @@ export function createHudOverlay(opts: {
 
   bottomStack.appendChild(speedRow);
   bottomStack.appendChild(modeRow);
+  bottomStack.appendChild(demoRow);
   bottomStack.appendChild(brandRow);
   opts.root.appendChild(bottomStack);
 
@@ -291,12 +322,14 @@ export function createHudOverlay(opts: {
         bottomStack.style.display = 'grid';
         speedRow.style.display = 'flex';
         modeRow.style.display = 'flex';
+        demoRow.style.display = opts.onDemoAction ? 'flex' : 'none';
         brandRow.style.display = 'flex';
       } else {
         // Keep branding visible during landing, hide control buttons only.
         bottomStack.style.display = 'grid';
         speedRow.style.display = 'none';
         modeRow.style.display = 'none';
+        demoRow.style.display = 'none';
         brandRow.style.display = 'flex';
       }
     },
@@ -307,6 +340,7 @@ export function createHudOverlay(opts: {
       logo.removeEventListener('click', onLogoClick);
       speedBtn.removeEventListener('click', onSpeedClick);
       modeBtn.removeEventListener('click', onModeClick);
+      demoBtn.removeEventListener('click', onDemoClick);
       bottomStack.remove();
       simClockBadge.remove();
       fpsBadge.remove();

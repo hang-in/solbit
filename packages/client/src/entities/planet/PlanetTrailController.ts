@@ -110,7 +110,9 @@ export class PlanetTrailController {
       const t = drawCount > 1 ? i / (drawCount - 1) : 1;
       const base = Math.pow(t, 1.2);
       const headTaper = 1 - 0.55 * THREE.MathUtils.smoothstep(t, 0.88, 1.0);
-      this.alpha[i] = THREE.MathUtils.clamp(base * headTaper, 0.06, 0.82);
+      const targetAlpha = THREE.MathUtils.clamp(base * headTaper, 0.06, 0.82);
+      // Smooth alpha updates to avoid frame-to-frame luminance shimmer in additive trails.
+      this.alpha[i] = THREE.MathUtils.lerp(this.alpha[i] ?? targetAlpha, targetAlpha, 0.25);
     }
     this.geom.setDrawRange(0, drawCount);
     if (this.line) this.line.visible = drawCount >= 2;
@@ -118,4 +120,3 @@ export class PlanetTrailController {
     (this.geom.attributes as any).position.needsUpdate = true;
   }
 }
-

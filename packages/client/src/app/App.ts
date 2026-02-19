@@ -215,6 +215,10 @@ const ulSpeedPresetIndex = Math.max(
   0,
   SPEED_PRESETS.findIndex((p) => p.symbol === "UL"),
 );
+const lSpeedPresetIndex = Math.max(
+  0,
+  SPEED_PRESETS.findIndex((p) => p.symbol === "L"),
+);
 const mSpeedPresetIndex = Math.max(
   0,
   SPEED_PRESETS.findIndex((p) => p.symbol === "M"),
@@ -233,6 +237,7 @@ const trailController = createTrailController({
 });
 const {
   resetAllTrails,
+  reseedAllTrailsFromCurrentPose,
   triggerTrailReset,
   rebuildAllTrails,
 } = trailController;
@@ -718,10 +723,11 @@ function runDemoCameraAction() {
   demoState.lastAdaptiveApplyMs = -1e9;
   demoState.yawSign = camera.position.x >= sun.mesh.position.x ? -1 : 1;
 
-  // Start from classic with gentle speed.
+  // Start from classic + L speed for cinematic travel.
   applyDemoFrameMode("cinematic");
-  timeParams.orbitSpeedBoost = 0.45;
-  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(0.45);
+  applySpeedPreset(lSpeedPresetIndex);
+  timeParams.orbitSpeedBoost = SPEED_PRESETS[lSpeedPresetIndex]?.value ?? 0.125;
+  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(timeParams.orbitSpeedBoost);
   sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
 }
 
@@ -1145,6 +1151,27 @@ spaceBackground.setRenderMode('dome');
 spaceBackground.setFrameMode(frameParams.mode);
 goToDefaultSpaceView();
 applySpeedPreset(initialClampedSpeedPresetIndex);
+if (typeof document !== "undefined") {
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      // Pause trail sampling while tab is backgrounded to avoid giant reconnect segments.
+      state.trailsPausedUntilMs = Number.POSITIVE_INFINITY;
+      resetAllTrails();
+      return;
+    }
+    // Resume with a short hold and reseed from current pose.
+    state.trailsPausedUntilMs = performance.now() + 260;
+    state.syncCatchupHoldUntilMs = performance.now() + 1200;
+    state.syncCatchupMaxStepMs = 14;
+    resetAllTrails();
+    reseedAllTrailsFromCurrentPose();
+    triggerTrailReset(2);
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  registerCleanup(() =>
+    document.removeEventListener("visibilitychange", onVisibilityChange),
+  );
+}
 registerCleanup(engine.onTick(() => updateCameraDepthPrecision()));
 registerCleanup(engine.onTick(() => focusBodyLabels.update()));
 registerCleanup(

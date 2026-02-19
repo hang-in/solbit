@@ -304,176 +304,238 @@ export function setupFocusAndDemoTicker(opts: {
     const token = opts.getDemoActionToken();
     const now = performance.now();
     const elapsed = now - opts.demoState.startMs;
-    const elapsedSec = Math.max(0, Math.floor(elapsed / 1000));
-    const hud = opts.hud();
-    if (elapsedSec <= 3) hud?.setDemoCounter?.(3 - elapsedSec);
-    else hud?.setDemoCounter?.(Math.min(13, elapsedSec - 3));
-    const motionT = elapsed - opts.demoState.delayMs;
-    if (motionT < 0) return;
     if (token !== opts.getDemoActionToken()) return;
 
+    const hud = opts.hud();
     const sunPos = opts.sun.mesh.position.clone();
     const radius = getLandingRadius({ sun: opts.sun, cineParams: opts.cineParams });
     const easeInOut = (t: number) =>
       t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
-    const easeOut = (t: number) =>
-      t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
     const maybeApplyAdaptiveTrailLengths = () => {
       if (now - opts.demoState.lastAdaptiveApplyMs < 120) return;
       opts.demoState.lastAdaptiveApplyMs = now;
       opts.applyAdaptiveTrailLengths();
     };
+    const setDemoCamera = (position: any, target: any, up?: any) => {
+      opts.camera.position.copy(position);
+      opts.camera.up.copy(up ?? new THREE.Vector3(0, 1, 0));
+      opts.camera.lookAt(target);
+      const controls: any = (opts.engine as any).getControls?.();
+      if (controls?.target?.copy) {
+        controls.target.copy(target);
+        controls.update?.();
+      }
+    };
 
-    const a = THREE.MathUtils.clamp(motionT / opts.demoState.phaseAms, 0, 1);
-    if (a < 1) {
-      const aEased = easeInOut(a);
-      const yaw = opts.demoState.yawSign * THREE.MathUtils.degToRad(26) * aEased;
-      const lift = Math.sin(aEased * Math.PI) * radius * 0.05;
-      const startLen = Math.max(1e-3, opts.demoState.startOffset.length());
-      const targetLen = Math.max(startLen * 1.35, radius * 2.8);
-      const startDir = opts.demoState.startOffset.clone().normalize();
-      const targetDir = new THREE.Vector3(0.82, 0.08, 0.42).normalize();
-      const dir = startDir.lerp(targetDir, aEased).normalize();
-      const len = THREE.MathUtils.lerp(startLen, targetLen, aEased);
-      const offset = dir
-        .multiplyScalar(len)
-        .applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
-        .add(new THREE.Vector3(0, lift, 0));
-      const camPos = sunPos.clone().add(offset);
-      opts.camera.position.copy(camPos);
-      opts.camera.up.set(0, 1, 0);
-      opts.camera.lookAt(sunPos);
-      opts.timeParams.orbitSpeedBoost = 0.45;
-      opts.timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(0.45);
-      opts.sun.setRotationMultiplier(
-        opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
-      );
-      maybeApplyAdaptiveTrailLengths();
-      return;
-    }
+    // Phase timeline (cinematic / slow tour):
+    // P1: zoom out and align +Y view
+    // P2: rotate to forward direction (-X,+Y,+Z)
+    // P2.5: hold this aligned view long enough to observe orbital traces
+    // P3: zoom in so inner planets are visible
+    // P4: travel focus sweep Venus -> Neptune
+    const phase1Ms = 7000;
+    const phase2Ms = 7000;
+    // L speed baseline in this project is ~1 Earth year / 60s.
+    // Mars orbital period ~= 1.88 Earth years -> about 113s hold.
+    const phaseHoldMarsOrbitMs = 113000;
+    const phase3Ms = 6000;
+    const phase4DefaultMs = 30000;
+    const phaseBaseMs = phase1Ms + phase2Ms + phaseHoldMarsOrbitMs + phase3Ms;
+    let totalMs = phaseBaseMs + phase4DefaultMs;
+    const motionT = Math.max(0, elapsed);
+    const remainingSec = Math.max(0, Math.ceil((totalMs - motionT) / 1000));
+    hud?.setDemoCounter?.(remainingSec);
 
-    if (!opts.demoState.modeSwitched) {
-      opts.demoState.modeSwitched = true;
-      opts.demoState.phaseBOffsetStart.copy(opts.camera.position).sub(sunPos);
-      opts.applyDemoFrameMode("galactic");
-    }
-
-    const b = THREE.MathUtils.clamp(
-      (motionT - opts.demoState.phaseAms) / opts.demoState.phaseBms,
-      0,
-      1,
-    );
-    const bEased = easeInOut(b);
-    const targetOffsetB = new THREE.Vector3(1.0, -0.04, 0.33)
-      .normalize()
-      .multiplyScalar(radius * 3.8);
-    const arcYaw = opts.demoState.yawSign * THREE.MathUtils.degToRad(22) * bEased;
-    const offsetB = opts.demoState.phaseBOffsetStart
-      .clone()
-      .lerp(targetOffsetB, bEased)
-      .applyAxisAngle(new THREE.Vector3(0, 1, 0), arcYaw)
-      .add(new THREE.Vector3(0, radius * 0.08 * Math.sin(bEased * Math.PI), 0));
-    const camPosB = sunPos.clone().add(offsetB);
-    opts.camera.position.copy(camPosB);
-    opts.camera.up.set(0, 1, 0);
-    opts.camera.lookAt(sunPos);
-
-    const orbitBoostB = THREE.MathUtils.lerp(0.6, 1.95, bEased);
-    opts.timeParams.orbitSpeedBoost = orbitBoostB;
-    opts.timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(orbitBoostB);
+    opts.timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(opts.timeParams.orbitSpeedBoost);
     opts.sun.setRotationMultiplier(
       opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
     );
     maybeApplyAdaptiveTrailLengths();
 
-    const phaseCStartT = opts.demoState.phaseAms + opts.demoState.phaseBms;
-    if (motionT >= phaseCStartT) {
-      if (!opts.demoState.phaseCSwitched) {
-        opts.demoState.phaseCSwitched = true;
-        opts.demoState.phaseCOffsetStart.copy(opts.camera.position).sub(sunPos);
-        opts.camera.getWorldDirection(opts.demoState.phaseCLookDir);
-        if (opts.demoState.phaseCLookDir.lengthSq() < 1e-8) {
-          opts.demoState.phaseCLookDir.set(0, 0, -1);
-        } else {
-          opts.demoState.phaseCLookDir.normalize();
-        }
-      }
-      const e = THREE.MathUtils.clamp(
-        (motionT - phaseCStartT) / opts.demoState.phaseCms,
-        0,
-        1,
-      );
-      const eEased = easeOut(e);
-      const accel = eEased * eEased;
-      const escapeDir = opts.demoState.phaseCLookDir.clone().normalize();
-      const side = new THREE.Vector3()
-        .crossVectors(new THREE.Vector3(0, 1, 0), escapeDir)
-        .normalize();
-      const advance = radius * (0.3 * eEased + 6.2 * accel);
-      const camPosEscape = sunPos
-        .clone()
-        .add(opts.demoState.phaseCOffsetStart)
-        .add(escapeDir.multiplyScalar(advance));
-      opts.camera.position.copy(camPosEscape);
-      opts.camera.up.set(0, 1, 0);
-      const lookTargetEscape = camPosEscape
-        .clone()
-        .add(opts.demoState.phaseCLookDir.clone().multiplyScalar(radius * 3.6))
-        .add(side.multiplyScalar(opts.demoState.yawSign * radius * 1.2))
-        .add(new THREE.Vector3(0, -radius * 0.09, 0));
-      opts.camera.lookAt(lookTargetEscape);
+    const phase1End = phase1Ms;
+    const phase2End = phase1End + phase2Ms;
+    const phaseHoldEnd = phase2End + phaseHoldMarsOrbitMs;
+    const phase3End = phaseHoldEnd + phase3Ms;
 
-      const escapeBoost = THREE.MathUtils.lerp(1.95, 3.1, accel);
-      opts.timeParams.orbitSpeedBoost = escapeBoost;
-      opts.timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(escapeBoost);
-      opts.sun.setRotationMultiplier(
-        opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
+    if (motionT <= phase1End) {
+      const t = easeInOut(THREE.MathUtils.clamp(motionT / phase1Ms, 0, 1));
+      const startOffset = opts.demoState.startOffset.clone();
+      const p1Offset = new THREE.Vector3(0.08, 1.15, 0.12).normalize().multiplyScalar(radius * 5.6);
+      setDemoCamera(
+        sunPos.clone().add(startOffset.lerp(p1Offset, t)),
+        sunPos,
+        new THREE.Vector3(0, 0, -1),
       );
-      maybeApplyAdaptiveTrailLengths();
-
-      const sunNdc = sunPos.clone().project(opts.camera);
-      const sunOut =
-        !Number.isFinite(sunNdc.x) ||
-        !Number.isFinite(sunNdc.y) ||
-        sunNdc.z < -1.0 ||
-        sunNdc.z > 1.0 ||
-        Math.abs(sunNdc.x) > 1.08 ||
-        Math.abs(sunNdc.y) > 1.08;
-      if (!opts.demoState.returnTriggered && (sunOut || e >= 0.999)) {
-        opts.demoState.returnTriggered = true;
-        opts.setDemoInactive();
-        const controls = (opts.engine as any).getControls?.();
-        if (controls) controls.enabled = opts.demoState.controlsWasEnabled;
-        opts.applyDemoFrameMode("cinematic");
-        if (opts.demoState.restoreSpeedPresetIndex >= 0) {
-          opts.applySpeedPreset(opts.demoState.restoreSpeedPresetIndex);
-        } else {
-          opts.timeParams.orbitSpeedBoost = opts.demoState.restoreOrbitSpeedBoost;
-          opts.timeParams.rotationSpeedBoost = opts.demoState.restoreRotationSpeedBoost;
-          opts.sun.setRotationMultiplier(
-            opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
-          );
-        }
-        window.setTimeout(() => {
-          if (
-            opts.firstPersonLandingState.active ||
-            opts.firstPersonLandingState.transitioning
-          ) {
-            return;
-          }
-          opts.goToDefaultSpaceView(1700);
-        }, 180);
-        return;
-      }
       return;
     }
 
-    if (motionT >= phaseCStartT + opts.demoState.phaseCms) {
-      opts.setDemoInactive();
-      hud?.setDemoCounter?.(null);
-      const controls = (opts.engine as any).getControls?.();
-      if (controls) controls.enabled = opts.demoState.controlsWasEnabled;
+    if (motionT <= phase2End) {
+      const t = easeInOut(THREE.MathUtils.clamp((motionT - phase1End) / phase2Ms, 0, 1));
+      const from = new THREE.Vector3(0.08, 1.15, 0.12).normalize().multiplyScalar(radius * 5.6);
+      // Camera->Sun direction becomes (-X,+Y,+Z), so camera offset uses opposite (+X,-Y,-Z).
+      const to = new THREE.Vector3(1, -1, -1).normalize().multiplyScalar(radius * 5.4);
+      const offset = from.clone().lerp(to, t);
+      setDemoCamera(
+        sunPos.clone().add(offset),
+        sunPos,
+        new THREE.Vector3(0, 1, 0),
+      );
+      return;
     }
+
+    if (motionT <= phaseHoldEnd) {
+      const dir = new THREE.Vector3(1, -1, -1).normalize();
+      const dist = radius * 5.4;
+      const offset = dir.clone().multiplyScalar(dist);
+      setDemoCamera(
+        sunPos.clone().add(offset),
+        sunPos,
+        new THREE.Vector3(0, 1, 0),
+      );
+      return;
+    }
+
+    if (motionT <= phase3End) {
+      const t = easeInOut(THREE.MathUtils.clamp((motionT - phaseHoldEnd) / phase3Ms, 0, 1));
+      const dir = new THREE.Vector3(1, -1, -1).normalize();
+      const farDist = radius * 5.4;
+      const nearDist = radius * 2.15; // inner planets still in frame
+      const dist = THREE.MathUtils.lerp(farDist, nearDist, t);
+      const offset = dir.clone().multiplyScalar(dist);
+      setDemoCamera(
+        sunPos.clone().add(offset),
+        sunPos,
+        new THREE.Vector3(0, 1, 0),
+      );
+      return;
+    }
+
+    if (motionT > phase3End) {
+      const planets = opts.planets();
+      // Planet-by-planet cinematic sweep (screensaver style).
+      if (!opts.demoState.__tourPlan || opts.demoState.__tourPlanVersion !== 1) {
+        const tourNames = ["Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"];
+        const transitionMs = 5000;
+        const plan: Array<{ name: string; transitionMs: number; dwellMs: number; omega: number; spinSign: number }> = [];
+        for (const name of tourNames) {
+          const body = planets.get(name);
+          if (!body) continue;
+          const rotHoursRaw = Math.abs(Number(body?.elements?.rotationPeriod ?? 24));
+          const rotHours = Number.isFinite(rotHoursRaw) && rotHoursRaw > 1e-6 ? rotHoursRaw : 24;
+          // Camera rotates slightly faster than perceived spin, but heavily compressed to keep watchable.
+          const spinProxy = 1 / Math.sqrt(Math.max(1, rotHours));
+          const omega = THREE.MathUtils.clamp((0.05 + spinProxy * 0.55) * 1.15, 0.06, 0.24);
+          const oneRevolutionMs = (Math.PI * 2 / Math.max(1e-6, omega)) * 1000;
+          void oneRevolutionMs;
+          const dwellMs = 30000;
+          const spinSign = Number(body?.elements?.rotationPeriod ?? 24) < 0 ? -1 : 1;
+          plan.push({ name, transitionMs, dwellMs, omega, spinSign });
+        }
+        opts.demoState.__tourPlan = plan;
+        opts.demoState.__tourPlanVersion = 1;
+        opts.demoState.__tourTotalMs = plan.reduce((acc: number, s: any) => acc + s.transitionMs + s.dwellMs, 0);
+      }
+
+      const tourPlan: Array<any> = Array.isArray(opts.demoState.__tourPlan) ? opts.demoState.__tourPlan : [];
+      const tourTotalMs = Math.max(1, Number(opts.demoState.__tourTotalMs ?? phase4DefaultMs));
+      totalMs = phaseBaseMs + tourTotalMs;
+
+      // Planet sweep section is deliberately slower than L for readability.
+      const sweepOrbitBoost = 0.09;
+      opts.timeParams.orbitSpeedBoost = sweepOrbitBoost;
+      opts.timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(sweepOrbitBoost);
+      opts.sun.setRotationMultiplier(
+        opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
+      );
+
+      const tTour = motionT - phase3End;
+      let cursor = 0;
+      const phase3CamDir = new THREE.Vector3(1, -1, -1).normalize();
+      const phase3CamPos = sunPos.clone().add(phase3CamDir.clone().multiplyScalar(radius * 2.15));
+      const phase3CamTarget = sunPos.clone();
+      let handledTour = false;
+
+      const getBodyShot = (body: any, orbitAngleRad = 0) => {
+        const bodyPos = body.root.position.clone();
+        const bodyR = Math.max(
+          1,
+          Number(body.getRenderRadius?.() ?? 1) * Math.max(0.1, Number(body.mesh?.scale?.x ?? 1)),
+        );
+        const radial = bodyPos.clone().sub(sunPos);
+        const dir = radial.lengthSq() > 1e-8
+          ? radial.normalize()
+          : new THREE.Vector3(1, -0.2, -0.5).normalize();
+        const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize();
+        const orbitBase = dir.clone().multiplyScalar(Math.max(bodyR * 4.2, radius * 0.35))
+          .add(side.multiplyScalar(Math.max(bodyR * 1.2, radius * 0.08)));
+        const orbitRot = orbitBase.applyAxisAngle(new THREE.Vector3(0, 1, 0), orbitAngleRad);
+        const upLift = new THREE.Vector3(0, 1, 0).multiplyScalar(bodyR * 1.05);
+        return {
+          cam: bodyPos.clone().add(orbitRot).add(upLift),
+          target: bodyPos.clone().add(new THREE.Vector3(0, bodyR * 0.18, 0)),
+        };
+      };
+
+      for (let i = 0; i < tourPlan.length; i += 1) {
+        const step = tourPlan[i];
+        const body = planets.get(step.name);
+        if (!body?.root?.position) continue;
+
+        const transitionStart = cursor;
+        const transitionEnd = transitionStart + step.transitionMs;
+        const dwellEnd = transitionEnd + step.dwellMs;
+
+        const prevBody = i > 0 ? planets.get(tourPlan[i - 1]?.name) : null;
+        const prevShot = prevBody?.root?.position
+          ? getBodyShot(prevBody, 0)
+          : { cam: phase3CamPos.clone(), target: phase3CamTarget.clone() };
+        const nextShot = getBodyShot(body, 0);
+
+        if (tTour <= transitionEnd) {
+          const tt = easeInOut(THREE.MathUtils.clamp((tTour - transitionStart) / Math.max(1, step.transitionMs), 0, 1));
+          const camPos = prevShot.cam.clone().lerp(nextShot.cam, tt);
+          const target = prevShot.target.clone().lerp(nextShot.target, tt);
+          setDemoCamera(camPos, target, new THREE.Vector3(0, 1, 0));
+          handledTour = true;
+          break;
+        }
+        if (tTour <= dwellEnd) {
+          const local = tTour - transitionEnd;
+          const orbitAngle = local / 1000 * step.omega * step.spinSign;
+          const shot = getBodyShot(body, orbitAngle);
+          setDemoCamera(shot.cam, shot.target, new THREE.Vector3(0, 1, 0));
+          handledTour = true;
+          break;
+        }
+        cursor = dwellEnd;
+      }
+
+      if (handledTour) return;
+    }
+
+    opts.setDemoInactive();
+    hud?.setDemoCounter?.(null);
+    const controls = (opts.engine as any).getControls?.();
+    if (controls) controls.enabled = opts.demoState.controlsWasEnabled;
+    opts.applyDemoFrameMode("cinematic");
+    if (opts.demoState.restoreSpeedPresetIndex >= 0) {
+      opts.applySpeedPreset(opts.demoState.restoreSpeedPresetIndex);
+    } else {
+      opts.timeParams.orbitSpeedBoost = opts.demoState.restoreOrbitSpeedBoost;
+      opts.timeParams.rotationSpeedBoost = opts.demoState.restoreRotationSpeedBoost;
+      opts.sun.setRotationMultiplier(
+        opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
+      );
+    }
+    window.setTimeout(() => {
+      if (
+        opts.firstPersonLandingState.active ||
+        opts.firstPersonLandingState.transitioning
+      ) {
+        return;
+      }
+      opts.goToDefaultSpaceView(1700);
+    }, 180);
   });
 
   return () => {
