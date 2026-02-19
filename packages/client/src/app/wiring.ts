@@ -139,19 +139,17 @@ export function createHud(params: {
   onToggleSpeed: () => void;
   onToggleMode: () => void;
   onFit: () => void;
-  onDemoAction?: () => void;
   rendererLabel: "webgpu" | "webgl";
   frameMode: "cinematic" | "galactic";
   speedPreset: any;
 }) {
-  const { root, onToggleSpeed, onToggleMode, onFit, onDemoAction, rendererLabel, frameMode, speedPreset } =
+  const { root, onToggleSpeed, onToggleMode, onFit, rendererLabel, frameMode, speedPreset } =
     params;
   const hud = createHudOverlay({
     root,
     onToggleSpeed,
     onToggleMode,
     onFit,
-    onDemoAction,
   });
   hud.setRenderer(rendererLabel);
   hud.setFrame(frameMode);

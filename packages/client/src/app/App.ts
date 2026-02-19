@@ -51,7 +51,6 @@ import {
 import { installSpaceBackground } from "./spaceBackgroundController.js";
 import { setupGlobalInputHandlers } from "./setupGlobalInputHandlers.js";
 import {
-  setupFocusAndDemoTicker,
   setupHudClockTicker,
   setupSpaceBackgroundMotionTicker,
 } from "./setupAuxTickers.js";
@@ -214,10 +213,6 @@ const initialSpeedPresetIndex = Math.max(
 const ulSpeedPresetIndex = Math.max(
   0,
   SPEED_PRESETS.findIndex((p) => p.symbol === "UL"),
-);
-const lSpeedPresetIndex = Math.max(
-  0,
-  SPEED_PRESETS.findIndex((p) => p.symbol === "L"),
 );
 const mSpeedPresetIndex = Math.max(
   0,
@@ -657,93 +652,7 @@ const GALACTIC_SPACE_VIEW_OVERRIDE = {
   target: new THREE.Vector3(0, 0, 0),
 };
 const DEFAULT_SPACE_VIEW_FILL = 0.55;
-let demoActionToken = 0;
-const demoState = {
-  active: false,
-  started: false,
-  startMs: 0,
-  // Total ~= 19.0s: countdown(3.0) + classic(5.0) + galactic(8.0) + escape(3.0)
-  delayMs: 3000,
-  phaseAms: 5000,
-  phaseBms: 8000,
-  finishMs: 0,
-  phaseCms: 3000,
-  yawSign: -1,
-  modeSwitched: false,
-  phaseCSwitched: false,
-  returnTriggered: false,
-  controlsWasEnabled: true,
-  sunAtStart: new THREE.Vector3(),
-  startOffset: new THREE.Vector3(),
-  phaseBOffsetStart: new THREE.Vector3(),
-  phaseCOffsetStart: new THREE.Vector3(),
-  phaseCLookDir: new THREE.Vector3(0, 0, -1),
-  restoreSpeedPresetIndex: -1,
-  restoreOrbitSpeedBoost: 0,
-  restoreRotationSpeedBoost: 0,
-  lastAdaptiveApplyMs: -1e9,
-};
 let landingDepthCueActive = false;
-
-function cancelDemoCameraAction() {
-  demoActionToken += 1;
-  hud?.setDemoCounter?.(null);
-  if (demoState.active) {
-    const controls = (engine as any).getControls?.();
-    if (controls) controls.enabled = demoState.controlsWasEnabled;
-  }
-  demoState.active = false;
-  demoState.started = false;
-  demoState.modeSwitched = false;
-  demoState.phaseCSwitched = false;
-  demoState.returnTriggered = false;
-}
-
-function runDemoCameraAction() {
-  cancelDemoCameraAction();
-  demoState.restoreSpeedPresetIndex =
-    runtimeActions?.getSpeedPresetIndex?.() ?? -1;
-  demoState.restoreOrbitSpeedBoost = timeParams.orbitSpeedBoost;
-  demoState.restoreRotationSpeedBoost = timeParams.rotationSpeedBoost;
-  const controls = (engine as any).getControls?.();
-  demoState.controlsWasEnabled = controls ? Boolean(controls.enabled) : true;
-  if (controls) controls.enabled = false;
-
-  demoState.active = true;
-  demoState.started = false;
-  demoState.modeSwitched = false;
-  demoState.phaseCSwitched = false;
-  demoState.returnTriggered = false;
-  demoState.startMs = performance.now();
-  demoState.sunAtStart.copy(sun.mesh.position);
-  demoState.startOffset.copy(camera.position).sub(demoState.sunAtStart);
-  demoState.phaseBOffsetStart.copy(demoState.startOffset);
-  demoState.phaseCOffsetStart.set(0, 0, 0);
-  demoState.phaseCLookDir.set(0, 0, -1);
-  demoState.lastAdaptiveApplyMs = -1e9;
-  demoState.yawSign = camera.position.x >= sun.mesh.position.x ? -1 : 1;
-
-  // Start from classic + L speed for cinematic travel.
-  applyDemoFrameMode("cinematic");
-  applySpeedPreset(lSpeedPresetIndex);
-  timeParams.orbitSpeedBoost = SPEED_PRESETS[lSpeedPresetIndex]?.value ?? 0.125;
-  timeParams.rotationSpeedBoost = getRotationSpeedBoostForOrbitBoost(timeParams.orbitSpeedBoost);
-  sun.setRotationMultiplier(BASE_VISUAL_ROTATION * timeParams.rotationSpeedBoost);
-}
-
-function applyDemoFrameMode(mode: "cinematic" | "galactic") {
-  if (frameParams.mode === mode) return;
-  frameParams.mode = mode;
-  frameParams.modeLabel = mode;
-  hud?.setFrame?.(mode);
-  galacticParams.enabled = mode === "galactic";
-  sun.setGalacticParams({ enabled: galacticParams.enabled });
-  state.trailsPausedUntilMs = performance.now() + 900;
-  rebuildAllTrails();
-  triggerTrailReset(4);
-  applyAdaptiveTrailLengths();
-  spaceBackground.setFrameMode(mode);
-}
 
 function applyMobileGalacticRoll(delayMs = 0) {
   if (!isMobileViewport()) return;
@@ -1064,7 +973,6 @@ hud = createHud({
   onToggleSpeed: () => handleSpeedButtonAction(),
   onToggleMode: () => toggleFrameMode(),
   onFit: () => fitSolarSystem(),
-  onDemoAction: () => runDemoCameraAction(),
   rendererLabel: detectRendererBackend(engine.getRenderer()),
   frameMode: frameParams.mode,
   speedPreset: SPEED_PRESETS[initialClampedSpeedPresetIndex],
@@ -1215,43 +1123,12 @@ const { sync } = startSyncAndSimulation({
 });
 registerCleanup(() => sync.stop());
 
-registerCleanup(
-  setupFocusAndDemoTicker({
-    engine,
-    camera,
-    sun,
-    cameraController,
-    getFocusBodyName: () => String(state.focus || ""),
-    hud: () => hud,
-    planets: () => planets,
-    firstPersonLandingState,
-    focusAutoSlowState,
-    restoreSpeedAfterFocusAutoSlow,
-    demoState,
-    getDemoActionToken: () => demoActionToken,
-    setDemoInactive: () => {
-      demoState.active = false;
-      demoState.started = false;
-      hud?.setDemoCounter?.(null);
-    },
-    baseVisualRotation: BASE_VISUAL_ROTATION,
-    timeParams,
-    cineParams,
-    applyAdaptiveTrailLengths,
-    applyDemoFrameMode,
-    applySpeedPreset,
-    mSpeedPresetIndex,
-    onFocusEscapeToSun: () => setFocusBody("Sun"),
-    goToDefaultSpaceView,
-  }),
-);
 
 registerCleanup(
   setupLandingTicker({
     engine,
     camera,
     planets: () => planets,
-    demoState,
     firstPersonLandingState,
     getFocusBodyRenderRadius,
     getStableTangentOnSurface,

@@ -4,7 +4,6 @@ export function setupLandingTicker(opts: {
   engine: any;
   camera: any;
   planets: () => Map<string, any>;
-  demoState: any;
   firstPersonLandingState: any;
   getFocusBodyRenderRadius: (bodyName: string) => number;
   getStableTangentOnSurface: (normalWorld: any, preferred?: any) => any;
@@ -15,13 +14,6 @@ export function setupLandingTicker(opts: {
 }) {
   return opts.engine.onTick((dt: number) => {
     const planets = opts.planets();
-    if (opts.demoState.active) {
-      if (opts.getLandingDepthCueActive()) {
-        planets.forEach((p) => p.setSceneDefocus?.(0));
-        opts.setLandingDepthCueActive(false);
-      }
-      return;
-    }
     if (!opts.firstPersonLandingState.active) {
       if (opts.getLandingDepthCueActive()) {
         planets.forEach((p) => p.setSceneDefocus?.(0));

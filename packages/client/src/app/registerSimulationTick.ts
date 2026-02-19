@@ -75,6 +75,7 @@ const GALACTIC_OUTER_SPACING_FROM_JUPITER_SCALE = 0.5;
 const GALACTIC_JUPITER_INWARD_SHIFT = 60;
 const INNER_PLANET_NAMES = new Set(['Mercury', 'Venus', 'Earth', 'Mars']);
 const BINARY_PLUTO_SYSTEM = new Set(['Pluto', 'Charon']);
+const GALACTIC_H_OUTER_SUBSTEP_HOLD_FRAMES = 10;
 
 export function registerSimulationTick(opts: {
   engine: any;
@@ -129,6 +130,7 @@ export function registerSimulationTick(opts: {
   const planetRawPositions = new Map<string, any>();
   const prevPlanetTrailRawPositions = new Map<string, any>();
   const trailSubstepLatch = new Map<string, boolean>();
+  const trailSubstepHoldFrames = new Map<string, number>();
 
   opts.engine.onTick((dt: number) => {
     const rawDtMs = Math.max(0, Number(dt || 0));
@@ -737,6 +739,11 @@ export function registerSimulationTick(opts: {
         const inSubstepStabilizeWindow = performance.now() < trailSubstepStabilizeUntilMs;
         let maxSubSteps = trailProfile.maxSubSteps;
         let thresholdScale = 1;
+        const isGalacticHOuterPlanet =
+          opts.frameParams.mode === 'galactic' &&
+          effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD &&
+          effectiveOrbitSpeedBoost < UH_SPEED_THRESHOLD &&
+          GALACTIC_OUTER_COMPRESS_FROM_JUPITER.has(name);
         if (opts.frameParams.mode === 'galactic') {
           if (effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
             maxSubSteps = Math.min(maxSubSteps, 8);
@@ -750,6 +757,10 @@ export function registerSimulationTick(opts: {
           // Binary pair: allocate denser sub-steps so helix/wobble trail stays continuous.
           maxSubSteps = Math.max(maxSubSteps, 24);
           thresholdScale = Math.min(thresholdScale, 0.4);
+        }
+        if (isGalacticHOuterPlanet) {
+          // Galactic H outer planets: keep fixed dense sub-steps to prevent cadence toggle noise.
+          maxSubSteps = Math.max(maxSubSteps, 8);
         }
         if (largeFrameGap) {
           // Browser tab restore / frame hitch: oversample and lower threshold to avoid polygon spikes.
@@ -771,6 +782,8 @@ export function registerSimulationTick(opts: {
         if (prevRaw) {
           const travelDist = rawPos.distanceTo(prevRaw);
           const wasSubstepLatched = Boolean(trailSubstepLatch.get(name));
+          const holdFrames = Math.max(0, Number(trailSubstepHoldFrames.get(name) ?? 0));
+          const holdActive = isGalacticHOuterPlanet && holdFrames > 0;
           const enterThreshold = effectiveThreshold;
           const isMSpeedLike =
             opts.frameParams.mode === 'cinematic' &&
@@ -783,11 +796,22 @@ export function registerSimulationTick(opts: {
             !inSubstepStabilizeWindow &&
             !inModeWarmupWindow &&
             (
+              holdActive ||
               isMercuryMSpeed ||
               (wasSubstepLatched
                 ? travelDist > exitThreshold
                 : travelDist > enterThreshold)
             );
+          if (isGalacticHOuterPlanet) {
+            if (wantsSubstep) {
+              const nextHold = holdActive
+                ? holdFrames - 1
+                : GALACTIC_H_OUTER_SUBSTEP_HOLD_FRAMES;
+              trailSubstepHoldFrames.set(name, Math.max(0, nextHold));
+            } else {
+              trailSubstepHoldFrames.set(name, 0);
+            }
+          }
           trailSubstepLatch.set(name, wantsSubstep);
           if (wantsSubstep) {
             const segments = THREE.MathUtils.clamp(
@@ -823,6 +847,10 @@ export function registerSimulationTick(opts: {
         }
         const isClassicHighSpeedInner =
           isClassicHighSpeed && INNER_PLANET_NAMES.has(name);
+        const forceImmediateForGalacticH =
+          opts.frameParams.mode === 'galactic' &&
+          effectiveOrbitSpeedBoost >= H_SPEED_THRESHOLD &&
+          effectiveOrbitSpeedBoost < UH_SPEED_THRESHOLD;
         const forceImmediateForUltra =
           opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD;
         const forceImmediateForBinary = isBinaryBody && effectiveOrbitSpeedBoost >= 1;
@@ -834,6 +862,7 @@ export function registerSimulationTick(opts: {
           effectiveOrbitSpeedBoost,
           isClassicHighSpeedInner ||
           inModeWarmupWindow ||
+          forceImmediateForGalacticH ||
           forceImmediateForBinary ||
           forceImmediateForUltra ||
           forceImmediateForLowFpsMobile,
@@ -845,6 +874,7 @@ export function registerSimulationTick(opts: {
       opts.sun.resetTrail?.();
       opts.planets.forEach((planet) => planet.resetTrail?.());
       prevPlanetTrailRawPositions.clear();
+      trailSubstepHoldFrames.clear();
       opts.state.pendingTrailFullResetFrames = pendingTrailResetFrames - 1;
       modeSwitchTrailHoldFrames = Math.max(0, modeSwitchTrailHoldFrames - 1);
     }
