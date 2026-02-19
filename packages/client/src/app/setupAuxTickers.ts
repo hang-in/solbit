@@ -141,17 +141,24 @@ export function setupFocusTicker(opts: {
   goToDefaultSpaceView: (durationMs?: number) => void;
 }) {
   const AUTO_ORBIT_IDLE_MS = 500;
-  const AUTO_ORBIT_RAD_PER_SEC = 0.032;
+  const AUTO_ORBIT_RAD_PER_SEC = 0.012;
   const AUTO_ORBIT_RAMP_SEC = 0.32;
   const POINTER_MOVE_THRESHOLD_PX = 1.25;
   let lastUserInputMs = performance.now();
   let autoOrbitBlend = 0;
+  let forceAutoOrbit = false;
   let lastPointerX: number | null = null;
   let lastPointerY: number | null = null;
   let focusZoomClampActive = false;
   let savedMinDistance = 0.05;
   const markUserInput = () => {
     lastUserInputMs = performance.now();
+    forceAutoOrbit = false;
+  };
+  const armAutoOrbit = () => {
+    forceAutoOrbit = true;
+    // Make next tick treat this as fully idle.
+    lastUserInputMs = 0;
   };
   const onPointerMove = (ev: PointerEvent | MouseEvent) => {
     const mx = Number((ev as any).movementX ?? 0);
@@ -172,6 +179,16 @@ export function setupFocusTicker(opts: {
     const d = Math.hypot(Number(ev.deltaX ?? 0), Number(ev.deltaY ?? 0));
     if (d > 0.1) markUserInput();
   };
+  const onMouseLeaveViewport = () => {
+    armAutoOrbit();
+  };
+  const onWindowBlur = () => {
+    armAutoOrbit();
+  };
+  const onVisibilityChange = () => {
+    if (typeof document === "undefined") return;
+    if (document.hidden) armAutoOrbit();
+  };
   if (typeof window !== "undefined") {
     window.addEventListener("pointermove", onPointerMove as any, { passive: true });
     window.addEventListener("mousemove", onPointerMove as any, { passive: true });
@@ -179,6 +196,13 @@ export function setupFocusTicker(opts: {
     window.addEventListener("mousedown", markUserInput, { passive: true });
     window.addEventListener("touchstart", markUserInput, { passive: true });
     window.addEventListener("keydown", markUserInput);
+    window.addEventListener("mouseleave", onMouseLeaveViewport as any, {
+      passive: true,
+    });
+    window.addEventListener("blur", onWindowBlur);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
   }
 
   const offTick = opts.engine.onTick((dtMs: number) => {
@@ -223,7 +247,10 @@ export function setupFocusTicker(opts: {
 
         const idleMs = performance.now() - lastUserInputMs;
         const wantsAutoOrbit =
-          idleMs >= AUTO_ORBIT_IDLE_MS && !opts.engine.isCameraAnimating?.() ? 1 : 0;
+          (forceAutoOrbit || idleMs >= AUTO_ORBIT_IDLE_MS) &&
+          !opts.engine.isCameraAnimating?.()
+            ? 1
+            : 0;
         const ramp = THREE.MathUtils.clamp(
           dtSec / Math.max(1e-3, AUTO_ORBIT_RAMP_SEC),
           0,
@@ -297,6 +324,11 @@ export function setupFocusTicker(opts: {
       window.removeEventListener("mousedown", markUserInput as any);
       window.removeEventListener("touchstart", markUserInput as any);
       window.removeEventListener("keydown", markUserInput as any);
+      window.removeEventListener("mouseleave", onMouseLeaveViewport as any);
+      window.removeEventListener("blur", onWindowBlur as any);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     }
   };
 }

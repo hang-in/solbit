@@ -53,6 +53,7 @@ import { setupGlobalInputHandlers } from "./setupGlobalInputHandlers.js";
 import {
   setupHudClockTicker,
   setupSpaceBackgroundMotionTicker,
+  setupFocusTicker,
 } from "./setupAuxTickers.js";
 import { setupLandingTicker } from "./setupLandingTicker.js";
 import { createLandingController } from "./createLandingController.js";
@@ -859,20 +860,28 @@ const focusAutoSlowController = createFocusAutoSlowController({
     ),
   getFocusClickSlowOrbitBoost: (bodyName: string) => {
     const targetSecondsPerDay = 12.5;
-    const targetDaysPerSecond = 1 / targetSecondsPerDay;
-    const targetOrbitMult = targetDaysPerSecond * 86400;
-    const orbitVisibilityBoost = Math.max(0.1, Number(timeParams.orbitVisibilityBoost ?? 8));
-    const targetOrbitProfileBoost = targetOrbitMult / orbitVisibilityBoost;
-    const unitOrbitProfileBoost = getPlanetOrbitBoost(
-      bodyName,
-      1,
-      BASE_VISUAL_SPEED,
-      timeParams.orbitSpeedContrast,
-    );
-    if (!Number.isFinite(unitOrbitProfileBoost) || unitOrbitProfileBoost <= 1e-8) {
-      return SPEED_PRESETS[ulSpeedPresetIndex >= 0 ? ulSpeedPresetIndex : 0]?.value ?? 0.06;
-    }
-    return targetOrbitProfileBoost / unitOrbitProfileBoost;
+    const focusSlowReferenceBody = "Uranus";
+    const computeNormalizedFocusBoost = (targetBodyName: string) => {
+      const targetDaysPerSecond = 1 / targetSecondsPerDay;
+      const targetOrbitMult = targetDaysPerSecond * 86400;
+      const orbitVisibilityBoost = Math.max(0.1, Number(timeParams.orbitVisibilityBoost ?? 8));
+      const targetOrbitProfileBoost = targetOrbitMult / orbitVisibilityBoost;
+      const unitOrbitProfileBoost = getPlanetOrbitBoost(
+        targetBodyName,
+        1,
+        BASE_VISUAL_SPEED,
+        timeParams.orbitSpeedContrast,
+      );
+      if (!Number.isFinite(unitOrbitProfileBoost) || unitOrbitProfileBoost <= 1e-8) {
+        return SPEED_PRESETS[ulSpeedPresetIndex >= 0 ? ulSpeedPresetIndex : 0]?.value ?? 0.06;
+      }
+      return targetOrbitProfileBoost / unitOrbitProfileBoost;
+    };
+    // Focus slow mode should feel consistently calm across planets.
+    // Use Uranus as the reference pace and cap faster bodies to this level.
+    const uranusLikeBoost = computeNormalizedFocusBoost(focusSlowReferenceBody);
+    const bodyBoost = computeNormalizedFocusBoost(bodyName);
+    return Math.min(uranusLikeBoost, bodyBoost);
   },
   applySpeedPreset,
   getSpeedPresetIndex: () => runtimeActions?.getSpeedPresetIndex?.() ?? -1,
@@ -1154,6 +1163,23 @@ registerCleanup(
     setLandingDepthCueActive: (active) => {
       landingDepthCueActive = active;
     },
+  }),
+);
+registerCleanup(
+  setupFocusTicker({
+    engine,
+    camera,
+    sun,
+    cameraController,
+    getFocusBodyName: () => String(state.focus || ""),
+    planets: () => planets,
+    firstPersonLandingState,
+    focusAutoSlowState,
+    restoreSpeedAfterFocusAutoSlow,
+    applySpeedPreset,
+    mSpeedPresetIndex,
+    onFocusEscapeToSun: () => setFocusBody("Sun"),
+    goToDefaultSpaceView,
   }),
 );
 
