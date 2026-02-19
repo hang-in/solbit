@@ -45,7 +45,12 @@ export function createGuiAndVisuals(params: {
   const paneEl = (gui.pane as any)?.element as HTMLElement | undefined;
   if (paneEl) paneEl.style.display = "none";
 
-  const { updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths } =
+  const {
+    updateCameraBounds,
+    updateCameraDepthPrecision,
+    applySunVisualScale,
+    applyAdaptiveTrailLengths,
+  } =
     createSceneVisualHandlers({
       engine,
       sun,
@@ -88,7 +93,13 @@ export function createGuiAndVisuals(params: {
     }),
   });
 
-  return { gui, updateCameraBounds, applySunVisualScale, applyAdaptiveTrailLengths };
+  return {
+    gui,
+    updateCameraBounds,
+    updateCameraDepthPrecision,
+    applySunVisualScale,
+    applyAdaptiveTrailLengths,
+  };
 }
 
 export function setupCornerGizmoIfDesktop(params: {

@@ -3,6 +3,7 @@ import * as THREE from "three";
 export function createFocusAutoSlowController(opts: {
   firstPersonLandingState: { active: boolean; transitioning: boolean };
   getFocusBodyRenderRadius: (bodyName: string) => number;
+  getFocusBodyOrbitPeriodSec: (bodyName: string) => number;
   applySpeedPreset: (index: number) => void;
   getSpeedPresetIndex: () => number;
   timeParams: { orbitSpeedBoost: number; rotationSpeedBoost: number };
@@ -11,6 +12,9 @@ export function createFocusAutoSlowController(opts: {
   getFrameMode: () => "cinematic" | "galactic";
   mSpeedPresetIndex: number;
   ulSpeedPresetIndex: number;
+  ulOrbitSpeedValue: number;
+  ulRotationSpeedValue: number;
+  getFocusClickSlowOrbitBoost: (bodyName: string) => number;
 }) {
   const state = {
     active: false,
@@ -46,13 +50,33 @@ export function createFocusAutoSlowController(opts: {
     state.bodyName = bodyName;
     const focusRadius = Math.max(1e-3, opts.getFocusBodyRenderRadius(bodyName));
     // Restore when user zooms out far enough from the focused body.
-    state.restoreDistance = THREE.MathUtils.clamp(focusRadius * 34, 120, 100000);
+    // Focus escape at about 2/3 of previous zoom-out threshold.
+    state.restoreDistance = THREE.MathUtils.clamp(focusRadius * 14.67, 60, 40000);
     state.active = true;
     state.armedAtMs = performance.now();
     // Galactic mode does not allow UL preset; use M as the slow focus preset there.
     opts.applySpeedPreset(
       opts.getFrameMode() === "galactic" ? opts.mSpeedPresetIndex : opts.ulSpeedPresetIndex,
     );
+    if (opts.getFrameMode() === "cinematic") {
+      // Focus-slow mode: normalize per-body render orbit pace (target seconds per rendered day).
+      const scaledBoost = THREE.MathUtils.clamp(
+        Number(opts.getFocusClickSlowOrbitBoost(bodyName) || opts.ulOrbitSpeedValue),
+        0.0002,
+        0.18,
+      );
+      const ulScale = scaledBoost / Math.max(1e-6, opts.ulOrbitSpeedValue);
+      const scaledRotation = THREE.MathUtils.clamp(
+        opts.ulRotationSpeedValue * ulScale,
+        opts.ulRotationSpeedValue * 0.25,
+        opts.ulRotationSpeedValue * 3.2,
+      );
+      opts.timeParams.orbitSpeedBoost = scaledBoost;
+      opts.timeParams.rotationSpeedBoost = scaledRotation;
+      opts.sun.setRotationMultiplier(
+        opts.baseVisualRotation * opts.timeParams.rotationSpeedBoost,
+      );
+    }
   };
 
   return {

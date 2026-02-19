@@ -131,6 +131,8 @@ export function setupFocusAndDemoTicker(opts: {
   engine: any;
   camera: any;
   sun: any;
+  cameraController: any;
+  getFocusBodyName?: () => string;
   hud: () => any;
   planets: () => Map<string, any>;
   firstPersonLandingState: any;
@@ -145,9 +147,130 @@ export function setupFocusAndDemoTicker(opts: {
   applyAdaptiveTrailLengths: () => void;
   applyDemoFrameMode: (mode: "cinematic" | "galactic") => void;
   applySpeedPreset: (index: number) => void;
+  mSpeedPresetIndex: number;
+  onFocusEscapeToSun?: () => void;
   goToDefaultSpaceView: (durationMs?: number) => void;
 }) {
-  return opts.engine.onTick(() => {
+  const AUTO_ORBIT_IDLE_MS = 500;
+  const AUTO_ORBIT_RAD_PER_SEC = 0.032;
+  const AUTO_ORBIT_RAMP_SEC = 0.32;
+  const POINTER_MOVE_THRESHOLD_PX = 1.25;
+  let lastUserInputMs = performance.now();
+  let autoOrbitBlend = 0;
+  let lastPointerX: number | null = null;
+  let lastPointerY: number | null = null;
+  let focusZoomClampActive = false;
+  let savedMinDistance = 0.05;
+  const markUserInput = () => {
+    lastUserInputMs = performance.now();
+  };
+  const onPointerMove = (ev: PointerEvent | MouseEvent) => {
+    const mx = Number((ev as any).movementX ?? 0);
+    const my = Number((ev as any).movementY ?? 0);
+    let moved = Math.hypot(mx, my);
+    if ((!Number.isFinite(moved) || moved <= 0) && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+      if (lastPointerX !== null && lastPointerY !== null) {
+        moved = Math.hypot(ev.clientX - lastPointerX, ev.clientY - lastPointerY);
+      } else {
+        moved = 0;
+      }
+      lastPointerX = ev.clientX;
+      lastPointerY = ev.clientY;
+    }
+    if (moved >= POINTER_MOVE_THRESHOLD_PX) markUserInput();
+  };
+  const onWheel = (ev: WheelEvent) => {
+    const d = Math.hypot(Number(ev.deltaX ?? 0), Number(ev.deltaY ?? 0));
+    if (d > 0.1) markUserInput();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointermove", onPointerMove as any, { passive: true });
+    window.addEventListener("mousemove", onPointerMove as any, { passive: true });
+    window.addEventListener("wheel", onWheel as any, { passive: true });
+    window.addEventListener("mousedown", markUserInput, { passive: true });
+    window.addEventListener("touchstart", markUserInput, { passive: true });
+    window.addEventListener("keydown", markUserInput);
+  }
+
+  const offTick = opts.engine.onTick((dtMs: number) => {
+    const dtSec = Math.max(0, Number(dtMs || 0)) / 1000;
+    const focusBodyNameFromState = String(opts.getFocusBodyName?.() ?? "").trim();
+    const focusBodyName = focusBodyNameFromState || String(opts.cameraController?.focusBodyName ?? "").trim();
+    const canTrackFocusedBody =
+      !opts.demoState.active &&
+      !opts.firstPersonLandingState.active &&
+      !opts.firstPersonLandingState.transitioning &&
+      Boolean(focusBodyName) &&
+      focusBodyName !== "Sun";
+
+    if (canTrackFocusedBody) {
+      const planets = opts.planets();
+      const focusBody = planets.get(focusBodyName);
+      const targetPos = focusBody?.root?.position?.clone?.();
+      const controls: any = (opts.engine as any).getControls?.();
+      if (focusBody && targetPos && controls?.target?.copy) {
+        // Focus mode zoom clamp: prevent overly-close inspection.
+        const renderRadius = Math.max(
+          1e-3,
+          Number(focusBody.getRenderRadius?.() ?? 1) *
+            Math.max(0.1, Number(focusBody.mesh?.scale?.x ?? 1)),
+        );
+        // "80% zoom-in" rule: reduce max zoom-in amount by 20% (distance x1.25).
+        const focusMinDistance = THREE.MathUtils.clamp(renderRadius * 2.5, 20, 2000);
+        if (!focusZoomClampActive) {
+          savedMinDistance = Number.isFinite(controls.minDistance)
+            ? Number(controls.minDistance)
+            : 0.05;
+          focusZoomClampActive = true;
+        }
+        controls.minDistance = Math.max(savedMinDistance, focusMinDistance);
+
+        const prevTarget = controls.target.clone();
+        const delta = targetPos.clone().sub(prevTarget);
+        // Keep focused body centered by moving camera with target drift each frame.
+        if (delta.lengthSq() > 1e-10) {
+          opts.camera.position.add(delta);
+        }
+        controls.target.copy(targetPos);
+
+        const idleMs = performance.now() - lastUserInputMs;
+        const wantsAutoOrbit =
+          idleMs >= AUTO_ORBIT_IDLE_MS && !opts.engine.isCameraAnimating?.() ? 1 : 0;
+        const ramp = THREE.MathUtils.clamp(
+          dtSec / Math.max(1e-3, AUTO_ORBIT_RAMP_SEC),
+          0,
+          1,
+        );
+        autoOrbitBlend = THREE.MathUtils.lerp(autoOrbitBlend, wantsAutoOrbit, ramp);
+        if (autoOrbitBlend > 1e-3 && dtSec > 0) {
+          const axis = focusBody.getAxisWorldDirection?.() ?? new THREE.Vector3(0, 1, 0);
+          const rotationPeriod = Number(focusBody?.elements?.rotationPeriod ?? 1);
+          const spinSign = rotationPeriod < 0 ? -1 : 1;
+          const oppositeSpinSign = -spinSign;
+          const angle =
+            AUTO_ORBIT_RAD_PER_SEC * dtSec * oppositeSpinSign * autoOrbitBlend;
+          const offset = opts.camera.position.clone().sub(targetPos);
+          if (offset.lengthSq() > 1e-10) {
+            offset.applyAxisAngle(axis, angle);
+            opts.camera.position.copy(targetPos.clone().add(offset));
+            opts.camera.lookAt(targetPos);
+          }
+        }
+        controls.update?.();
+      }
+    } else {
+      const controls: any = (opts.engine as any).getControls?.();
+      if (focusZoomClampActive && controls) {
+        controls.minDistance = savedMinDistance;
+      }
+      focusZoomClampActive = false;
+      autoOrbitBlend = THREE.MathUtils.lerp(
+        autoOrbitBlend,
+        0,
+        THREE.MathUtils.clamp(dtSec / Math.max(1e-3, AUTO_ORBIT_RAMP_SEC), 0, 1),
+      );
+    }
+
     if (
       opts.focusAutoSlowState.active &&
       !opts.firstPersonLandingState.active &&
@@ -165,7 +288,14 @@ export function setupFocusAndDemoTicker(opts: {
       } else {
         const d = opts.camera.position.distanceTo(targetPos);
         if (d >= opts.focusAutoSlowState.restoreDistance) {
-          opts.restoreSpeedAfterFocusAutoSlow();
+          // Zoom-out escape from focus: jump to M and return to default space view.
+          opts.focusAutoSlowState.active = false;
+          opts.focusAutoSlowState.bodyName = "Sun";
+          opts.hud()?.setSpeedOverride?.(null);
+          opts.onFocusEscapeToSun?.();
+          opts.applySpeedPreset(opts.mSpeedPresetIndex);
+          opts.goToDefaultSpaceView(700);
+          return;
         }
       }
     }
@@ -345,4 +475,16 @@ export function setupFocusAndDemoTicker(opts: {
       if (controls) controls.enabled = opts.demoState.controlsWasEnabled;
     }
   });
+
+  return () => {
+    offTick?.();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointermove", onPointerMove as any);
+      window.removeEventListener("mousemove", onPointerMove as any);
+      window.removeEventListener("wheel", onWheel as any);
+      window.removeEventListener("mousedown", markUserInput as any);
+      window.removeEventListener("touchstart", markUserInput as any);
+      window.removeEventListener("keydown", markUserInput as any);
+    }
+  };
 }

@@ -90,6 +90,7 @@ export class CameraController {
 
   enterGlobal(opts: {
     durationMs?: number;
+    immediatePoseSnap?: boolean;
     sunRadius: number;
     camera: any;
     controls: any;
@@ -122,11 +123,18 @@ export class CameraController {
     }
     opts.applyGlobalBounds();
     const pose = getDefaultGlobalPose(opts.sunRadius);
-    // Ensure global pose is applied immediately (landing/unfocus deterministic pose).
-    if (opts.camera?.position?.copy) opts.camera.position.copy(pose.position);
-    if (opts.controls?.target?.copy) opts.controls.target.copy(pose.target);
-    if (opts.camera?.lookAt) opts.camera.lookAt(pose.target);
-    if (opts.controls?.update) opts.controls.update();
+    const durationMs = Math.max(0, opts.durationMs ?? 650);
+    const immediatePoseSnap =
+      opts.immediatePoseSnap !== undefined
+        ? Boolean(opts.immediatePoseSnap)
+        : true;
+    // Optional: skip immediate snap to avoid two-step camera jumps in chained transitions.
+    if (immediatePoseSnap) {
+      if (opts.camera?.position?.copy) opts.camera.position.copy(pose.position);
+      if (opts.controls?.target?.copy) opts.controls.target.copy(pose.target);
+      if (opts.camera?.lookAt) opts.camera.lookAt(pose.target);
+      if (opts.controls?.update) opts.controls.update();
+    }
     debugFocusLog({
       tag: 'enterGlobal',
       mode: this.mode,
@@ -148,7 +156,6 @@ export class CameraController {
       } : null,
       coords: 'render'
     });
-    const durationMs = Math.max(0, opts.durationMs ?? 650);
     if (durationMs > 0) {
       opts.animateTo(pose.position, pose.target, durationMs);
     }

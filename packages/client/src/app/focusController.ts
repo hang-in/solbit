@@ -2,6 +2,7 @@ import { debugFocusLog } from "./focusDebug.js";
 
 export function enterGlobalMode(params: {
   durationMs?: number;
+  immediatePoseSnap?: boolean;
   cameraController: any;
   engine: any;
   sun: any;
@@ -12,6 +13,7 @@ export function enterGlobalMode(params: {
 }): void {
   const {
     durationMs = 650,
+    immediatePoseSnap = true,
     cameraController,
     engine,
     sun,
@@ -31,6 +33,7 @@ export function enterGlobalMode(params: {
 
   cameraController.enterGlobal({
     durationMs,
+    immediatePoseSnap,
     sunRadius: sun.getRenderRadius(),
     camera: engine.getCamera(),
     controls: (engine as any).getControls?.(),
@@ -129,7 +132,8 @@ export function focusCameraOnBody(params: {
   if (!body) return;
   const target = body.root.position.clone();
   const bodyRadius = body.getRenderRadius() * Math.max(0.1, body.mesh?.scale?.x ?? 1);
-  const focusRadius = Math.max(40, bodyRadius * 5.5);
+  // Make clicked planets appear roughly 2x larger in frame.
+  const focusRadius = Math.max(20, bodyRadius * 2.75);
   engine.setFollowTarget(null);
   engine.focusOnSphereAnimated(target, focusRadius, 0.76, durationMs);
 }
