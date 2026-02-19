@@ -61,9 +61,19 @@ const IO_TO_EARTH_MOON_RATIO = 0.95;
 const EUROPA_TO_EARTH_MOON_RATIO = 1.2;
 const GANYMEDE_TO_EARTH_MOON_RATIO = 1.6;
 const CALLISTO_TO_EARTH_MOON_RATIO = 2.15;
+const MIMAS_TO_EARTH_MOON_RATIO = 0.48;
+const ENCELADUS_TO_EARTH_MOON_RATIO = 0.62;
+const TETHYS_TO_EARTH_MOON_RATIO = 0.77;
+const DIONE_TO_EARTH_MOON_RATIO = 0.98;
+const RHEA_TO_EARTH_MOON_RATIO = 1.37;
+const TITAN_TO_EARTH_MOON_RATIO = 3.18;
+const HYPERION_TO_EARTH_MOON_RATIO = 3.85;
+const IAPETUS_TO_EARTH_MOON_RATIO = 9.26;
+const PHOEBE_TO_EARTH_MOON_RATIO = 33.7;
 const MOON_VISUAL_ORBIT_SCALE = 0.224;
 const MARS_SATELLITE_VISUAL_ORBIT_SCALE = 0.02;
 const JUPITER_SATELLITE_VISUAL_ORBIT_SCALE = 0.028;
+const SATURN_SATELLITE_VISUAL_ORBIT_SCALE = 0.022;
 const BINARY_HIGH_SPEED_RATIO_BOOST = 2.5;
 const M_SPEED_ORBIT_BOOST_REFERENCE = 0.5;
 const H_SPEED_THRESHOLD = 2.0;
@@ -76,6 +86,24 @@ const GALACTIC_JUPITER_INWARD_SHIFT = 60;
 const INNER_PLANET_NAMES = new Set(['Mercury', 'Venus', 'Earth', 'Mars']);
 const BINARY_PLUTO_SYSTEM = new Set(['Pluto', 'Charon']);
 const GALACTIC_H_OUTER_SUBSTEP_HOLD_FRAMES = 10;
+const SATELLITE_BODY_NAMES = new Set([
+  'Moon',
+  'Phobos',
+  'Deimos',
+  'Io',
+  'Europa',
+  'Ganymede',
+  'Callisto',
+  'Mimas',
+  'Enceladus',
+  'Tethys',
+  'Dione',
+  'Rhea',
+  'Titan',
+  'Hyperion',
+  'Iapetus',
+  'Phoebe',
+]);
 
 export function registerSimulationTick(opts: {
   engine: any;
@@ -164,13 +192,16 @@ export function registerSimulationTick(opts: {
         0.001,
         opts.getPlanetOrbitBoost(parentName, effectiveOrbitSpeedBoost)
       );
-      if (isHighSpeedPreset && (parentName === 'Mars' || parentName === 'Jupiter')) {
-        // Keep Mars/Jupiter satellites from over-spinning at H by capping under M baseline.
+      if (isHighSpeedPreset && (parentName === 'Mars' || parentName === 'Jupiter' || parentName === 'Saturn')) {
+        // Keep Mars/Jupiter/Saturn satellites from over-spinning at H by capping under M baseline.
         const mBaseBoost = Math.max(
           0.001,
           opts.getPlanetOrbitBoost(parentName, M_SPEED_ORBIT_BOOST_REFERENCE),
         );
-        parentBaseBoost = Math.max(0.001, Math.min(mBaseBoost * 0.85, parentBaseBoost * 0.2));
+        parentBaseBoost = Math.max(
+          0.001,
+          Math.min(mBaseBoost * (parentName === 'Saturn' ? 0.78 : 0.85), parentBaseBoost * 0.2),
+        );
       }
       if (parentName === 'Earth') {
         // Target Moon ~= 3 orbits per Earth orbit.
@@ -185,6 +216,13 @@ export function registerSimulationTick(opts: {
         const base = Math.max(0.001, parentBaseBoost * JUPITER_SATELLITE_VISUAL_ORBIT_SCALE);
         if (opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
           return base * 0.72;
+        }
+        return base;
+      }
+      if (parentName === 'Saturn') {
+        const base = Math.max(0.001, parentBaseBoost * SATURN_SATELLITE_VISUAL_ORBIT_SCALE);
+        if (opts.frameParams.mode === 'galactic' && effectiveOrbitSpeedBoost >= UH_SPEED_THRESHOLD) {
+          return base * 0.68;
         }
         return base;
       }
@@ -327,7 +365,7 @@ export function registerSimulationTick(opts: {
 
     // Pass 1: all primary planets around Sun (exclude Moon; Moon is Earth-relative).
     opts.planets.forEach((planet, name) => {
-      if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto' || name === 'Pluto' || name === 'Charon') return;
+      if (SATELLITE_BODY_NAMES.has(name) || name === 'Pluto' || name === 'Charon') return;
       const orbitProfileBoost = motionFreeze ? 0 : opts.getPlanetOrbitBoost(name, effectiveOrbitSpeedBoost);
       const spinOrbitBoost = getOuterPlanetSpinOrbitBoost(name, orbitProfileBoost);
       const isClassicHighSpeedInner =
@@ -582,7 +620,69 @@ export function registerSimulationTick(opts: {
       }
     }
 
-    // Pass 5: Pluto-Charon binary system around a solar-orbit barycenter.
+    // Pass 5: Representative Saturn moons around Saturn anchor.
+    const saturnBody = opts.planets.get('Saturn');
+    const saturnRaw = planetRawPositions.get('Saturn');
+    if (saturnBody && saturnRaw) {
+      const earthBodyForRef = opts.planets.get('Earth');
+      const venusRaw = planetRawPositions.get('Venus');
+      const earthRawForRef = planetRawPositions.get('Earth');
+      const earthRenderRadius = earthBodyForRef
+        ? earthBodyForRef.getRenderRadius() * Math.max(0.1, earthBodyForRef.mesh?.scale?.x ?? 1)
+        : 1;
+      const venusEarthDistance = venusRaw && earthRawForRef ? earthRawForRef.distanceTo(venusRaw) : 120;
+      const ratioDrivenEarthMoonRender = venusEarthDistance / MOON_TO_VENUS_EARTH_DISTANCE_RATIO;
+      const earthMoonRenderDistance = Math.max(ratioDrivenEarthMoonRender, earthRenderRadius * 1.8);
+      const saturnRenderRadius =
+        saturnBody.getRenderRadius() * Math.max(0.1, saturnBody.mesh?.scale?.x ?? 1);
+      const saturnOrbitBoost = getSatelliteOrbitProfileBoost('Saturn');
+      const saturnMoonSpecs: Array<{
+        name: string;
+        semimajorMeters: number;
+        radiusFromSaturn: number;
+        earthMoonRatio: number;
+        ratioCompression?: number;
+        tidalLock?: boolean;
+      }> = [
+        { name: 'Mimas', semimajorMeters: 185_539_000, radiusFromSaturn: 1.45, earthMoonRatio: MIMAS_TO_EARTH_MOON_RATIO, tidalLock: true },
+        { name: 'Enceladus', semimajorMeters: 238_037_000, radiusFromSaturn: 1.62, earthMoonRatio: ENCELADUS_TO_EARTH_MOON_RATIO, tidalLock: true },
+        { name: 'Tethys', semimajorMeters: 294_672_000, radiusFromSaturn: 1.82, earthMoonRatio: TETHYS_TO_EARTH_MOON_RATIO, tidalLock: true },
+        { name: 'Dione', semimajorMeters: 377_415_000, radiusFromSaturn: 2.06, earthMoonRatio: DIONE_TO_EARTH_MOON_RATIO, tidalLock: true },
+        { name: 'Rhea', semimajorMeters: 527_108_000, radiusFromSaturn: 2.34, earthMoonRatio: RHEA_TO_EARTH_MOON_RATIO, tidalLock: true },
+        { name: 'Titan', semimajorMeters: 1_221_870_000, radiusFromSaturn: 3.10, earthMoonRatio: TITAN_TO_EARTH_MOON_RATIO, tidalLock: true },
+        { name: 'Hyperion', semimajorMeters: 1_481_100_000, radiusFromSaturn: 3.58, earthMoonRatio: HYPERION_TO_EARTH_MOON_RATIO, ratioCompression: 0.7, tidalLock: false },
+        { name: 'Iapetus', semimajorMeters: 3_560_820_000, radiusFromSaturn: 4.65, earthMoonRatio: IAPETUS_TO_EARTH_MOON_RATIO, ratioCompression: 0.42, tidalLock: true },
+        { name: 'Phoebe', semimajorMeters: 12_952_000_000, radiusFromSaturn: 5.85, earthMoonRatio: PHOEBE_TO_EARTH_MOON_RATIO, ratioCompression: 0.14, tidalLock: false },
+      ];
+      saturnMoonSpecs.forEach((spec) => {
+        const body = opts.planets.get(spec.name);
+        if (!body) return;
+        const desiredByRatio =
+          earthMoonRenderDistance *
+          spec.earthMoonRatio *
+          Math.max(0.05, Number(spec.ratioCompression ?? 1));
+        const desiredRadius = Math.max(saturnRenderRadius * spec.radiusFromSaturn, desiredByRatio);
+        const baseRenderA = scaleOrbitRadiusPower(spec.semimajorMeters, opts.cineParams.distanceScaleFactor);
+        const orbitDistanceMultiplier = desiredRadius / Math.max(baseRenderA, 1e-6);
+        const freeSpinMult =
+          effectiveOrbitVisibilityBoost *
+          saturnOrbitBoost *
+          PLANET_ROTATION_SCALE *
+          effectiveRotationSpeedBoost *
+          galacticSpinDamping;
+        body.updateAtTime(visualEpochMs, saturnRaw, {
+          ...planetParams,
+          deferTrailUpdate: true,
+          rotationMult: spec.tidalLock ? 0 : freeSpinMult,
+          orbitProfileBoost: saturnOrbitBoost,
+          orbitDistanceMultiplier,
+        });
+        if (spec.tidalLock) body.setTidalLockTarget?.(saturnRaw);
+        planetRawPositions.set(spec.name, body.root.position.clone());
+      });
+    }
+
+    // Pass 6: Pluto-Charon binary system around a solar-orbit barycenter.
     const plutoBody = opts.planets.get('Pluto');
     const charonBody = opts.planets.get('Charon');
     if (plutoBody && charonBody) {
@@ -715,13 +815,7 @@ export function registerSimulationTick(opts: {
       if (rawPos) planet.root.position.copy(rawPos.clone().sub(focusRawPos));
       planet.setTrailRenderOffset(originOffset);
       if (
-        name !== 'Moon' &&
-        name !== 'Phobos' &&
-        name !== 'Deimos' &&
-        name !== 'Io' &&
-        name !== 'Europa' &&
-        name !== 'Ganymede' &&
-        name !== 'Callisto' &&
+        !SATELLITE_BODY_NAMES.has(name) &&
         !holdTrails &&
         !motionFreeze &&
         rawPos
@@ -881,8 +975,7 @@ export function registerSimulationTick(opts: {
     if (!holdTrails && !motionFreeze && seedTrailsAfterRelease) {
       opts.sun.pushTrailPoint(sunRenderRaw);
       opts.planets.forEach((planet, name) => {
-        if (name === 'Moon') return;
-        if (name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
+        if (SATELLITE_BODY_NAMES.has(name)) return;
         const rawPos = planetRawPositions.get(name);
         if (rawPos) {
           const inModeWarmupWindow = performance.now() < trailModeWarmupUntilMs;

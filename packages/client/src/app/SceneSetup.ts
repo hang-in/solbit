@@ -99,6 +99,96 @@ export async function loadPlanets(opts: {
     rotationPeriod: 400.54,
     axialTilt: 0
   };
+  const MIMAS_ELEMENTS: PlanetElements = {
+    a: 185_539_000 / AU,
+    e: 0.0196,
+    i: 1.57 * DEG2RAD,
+    L: 40 * DEG2RAD,
+    w: 0,
+    period: 0.942 * 86400,
+    rotationPeriod: 22.61,
+    axialTilt: 0
+  };
+  const ENCELADUS_ELEMENTS: PlanetElements = {
+    a: 238_037_000 / AU,
+    e: 0.0047,
+    i: 0.02 * DEG2RAD,
+    L: 90 * DEG2RAD,
+    w: 0,
+    period: 1.370 * 86400,
+    rotationPeriod: 32.88,
+    axialTilt: 0
+  };
+  const TETHYS_ELEMENTS: PlanetElements = {
+    a: 294_672_000 / AU,
+    e: 0.0001,
+    i: 1.12 * DEG2RAD,
+    L: 140 * DEG2RAD,
+    w: 0,
+    period: 1.888 * 86400,
+    rotationPeriod: 45.31,
+    axialTilt: 0
+  };
+  const DIONE_ELEMENTS: PlanetElements = {
+    a: 377_415_000 / AU,
+    e: 0.0022,
+    i: 0.02 * DEG2RAD,
+    L: 190 * DEG2RAD,
+    w: 0,
+    period: 2.737 * 86400,
+    rotationPeriod: 65.69,
+    axialTilt: 0
+  };
+  const RHEA_ELEMENTS: PlanetElements = {
+    a: 527_108_000 / AU,
+    e: 0.001,
+    i: 0.35 * DEG2RAD,
+    L: 235 * DEG2RAD,
+    w: 0,
+    period: 4.518 * 86400,
+    rotationPeriod: 108.43,
+    axialTilt: 0
+  };
+  const TITAN_ELEMENTS: PlanetElements = {
+    a: 1_221_870_000 / AU,
+    e: 0.0288,
+    i: 0.33 * DEG2RAD,
+    L: 280 * DEG2RAD,
+    w: 0,
+    period: 15.945 * 86400,
+    rotationPeriod: 382.68,
+    axialTilt: 0
+  };
+  const HYPERION_ELEMENTS: PlanetElements = {
+    a: 1_481_100_000 / AU,
+    e: 0.123,
+    i: 0.43 * DEG2RAD,
+    L: 320 * DEG2RAD,
+    w: 0,
+    period: 21.277 * 86400,
+    rotationPeriod: 510.65,
+    axialTilt: 0
+  };
+  const IAPETUS_ELEMENTS: PlanetElements = {
+    a: 3_560_820_000 / AU,
+    e: 0.0286,
+    i: 8.3 * DEG2RAD,
+    L: 355 * DEG2RAD,
+    w: 0,
+    period: 79.3215 * 86400,
+    rotationPeriod: 1903.72,
+    axialTilt: 0
+  };
+  const PHOEBE_ELEMENTS: PlanetElements = {
+    a: 12_952_000_000 / AU,
+    e: 0.163,
+    i: 175.2 * DEG2RAD,
+    L: 35 * DEG2RAD,
+    w: 0,
+    period: 550.48 * 86400,
+    rotationPeriod: 9.273,
+    axialTilt: 0
+  };
   const CHARON_ELEMENTS: PlanetElements = {
     a: 19_596_000 / AU,
     e: 0.00005,
@@ -121,6 +211,15 @@ export async function loadPlanets(opts: {
     Europa: 1.5608e6,
     Ganymede: 2.6341e6,
     Callisto: 2.4103e6,
+    Mimas: 198_200,
+    Enceladus: 252_100,
+    Tethys: 531_100,
+    Dione: 561_400,
+    Rhea: 763_800,
+    Titan: 2.5747e6,
+    Hyperion: 135_000,
+    Iapetus: 734_500,
+    Phoebe: 106_500,
     Phobos: 11_267,
     Deimos: 6_200,
     Moon: 1.7374e6,
@@ -134,6 +233,15 @@ export async function loadPlanets(opts: {
     Europa: 0.245,
     Ganymede: 0.413,
     Callisto: 0.378,
+    Mimas: 0.031,
+    Enceladus: 0.04,
+    Tethys: 0.083,
+    Dione: 0.088,
+    Rhea: 0.12,
+    Titan: 0.403,
+    Hyperion: 0.021,
+    Iapetus: 0.115,
+    Phoebe: 0.017,
     Phobos: 0.158,
     Deimos: 0.145,
     Moon: 0.22,
@@ -164,6 +272,15 @@ export async function loadPlanets(opts: {
         Europa: 0xcfc8b6,
         Ganymede: 0x8f8576,
         Callisto: 0x6f6a62,
+        Mimas: 0xbeb7ab,
+        Enceladus: 0xe8e5df,
+        Tethys: 0xcfc8bf,
+        Dione: 0xb9b1a8,
+        Rhea: 0xb7b2ac,
+        Titan: 0xc99055,
+        Hyperion: 0xa98f6e,
+        Iapetus: 0xd4c5a1,
+        Phoebe: 0x6c6860,
         Phobos: 0x7a7368,
         Deimos: 0x8e877b,
         Moon: 0xb6b6b6,
@@ -234,6 +351,69 @@ export async function loadPlanets(opts: {
         planets.set('Callisto', callisto);
         planetMeta.set('Callisto', { colorHex: '#6f6a62', radiusKm: Math.max(1, Math.round(callistoRadius / 1000)) });
         opts.addToScene(callisto.root);
+
+        const mimasRadius = getSyntheticRadiusMeters('Mimas', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const mimas = new Planet('Mimas', MIMAS_ELEMENTS, mimasRadius, colors.Mimas, opts.sceneScale);
+        mimas.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Mimas', mimas);
+        planetMeta.set('Mimas', { colorHex: '#beb7ab', radiusKm: Math.max(1, Math.round(mimasRadius / 1000)) });
+        opts.addToScene(mimas.root);
+
+        const enceladusRadius = getSyntheticRadiusMeters('Enceladus', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const enceladus = new Planet('Enceladus', ENCELADUS_ELEMENTS, enceladusRadius, colors.Enceladus, opts.sceneScale);
+        enceladus.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Enceladus', enceladus);
+        planetMeta.set('Enceladus', { colorHex: '#e8e5df', radiusKm: Math.max(1, Math.round(enceladusRadius / 1000)) });
+        opts.addToScene(enceladus.root);
+
+        const tethysRadius = getSyntheticRadiusMeters('Tethys', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const tethys = new Planet('Tethys', TETHYS_ELEMENTS, tethysRadius, colors.Tethys, opts.sceneScale);
+        tethys.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Tethys', tethys);
+        planetMeta.set('Tethys', { colorHex: '#cfc8bf', radiusKm: Math.max(1, Math.round(tethysRadius / 1000)) });
+        opts.addToScene(tethys.root);
+
+        const dioneRadius = getSyntheticRadiusMeters('Dione', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const dione = new Planet('Dione', DIONE_ELEMENTS, dioneRadius, colors.Dione, opts.sceneScale);
+        dione.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Dione', dione);
+        planetMeta.set('Dione', { colorHex: '#b9b1a8', radiusKm: Math.max(1, Math.round(dioneRadius / 1000)) });
+        opts.addToScene(dione.root);
+
+        const rheaRadius = getSyntheticRadiusMeters('Rhea', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const rhea = new Planet('Rhea', RHEA_ELEMENTS, rheaRadius, colors.Rhea, opts.sceneScale);
+        rhea.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Rhea', rhea);
+        planetMeta.set('Rhea', { colorHex: '#b7b2ac', radiusKm: Math.max(1, Math.round(rheaRadius / 1000)) });
+        opts.addToScene(rhea.root);
+
+        const titanRadius = getSyntheticRadiusMeters('Titan', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const titan = new Planet('Titan', TITAN_ELEMENTS, titanRadius, colors.Titan, opts.sceneScale);
+        titan.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Titan', titan);
+        planetMeta.set('Titan', { colorHex: '#c99055', radiusKm: Math.max(1, Math.round(titanRadius / 1000)) });
+        opts.addToScene(titan.root);
+
+        const hyperionRadius = getSyntheticRadiusMeters('Hyperion', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const hyperion = new Planet('Hyperion', HYPERION_ELEMENTS, hyperionRadius, colors.Hyperion, opts.sceneScale);
+        hyperion.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Hyperion', hyperion);
+        planetMeta.set('Hyperion', { colorHex: '#a98f6e', radiusKm: Math.max(1, Math.round(hyperionRadius / 1000)) });
+        opts.addToScene(hyperion.root);
+
+        const iapetusRadius = getSyntheticRadiusMeters('Iapetus', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const iapetus = new Planet('Iapetus', IAPETUS_ELEMENTS, iapetusRadius, colors.Iapetus, opts.sceneScale);
+        iapetus.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Iapetus', iapetus);
+        planetMeta.set('Iapetus', { colorHex: '#d4c5a1', radiusKm: Math.max(1, Math.round(iapetusRadius / 1000)) });
+        opts.addToScene(iapetus.root);
+
+        const phoebeRadius = getSyntheticRadiusMeters('Phoebe', physicalRadiiMeters.Earth, opts.sizeCompressionPower);
+        const phoebe = new Planet('Phoebe', PHOEBE_ELEMENTS, phoebeRadius, colors.Phoebe, opts.sceneScale);
+        phoebe.setBloomIsolation(Boolean(opts.bloomIsolation));
+        planets.set('Phoebe', phoebe);
+        planetMeta.set('Phoebe', { colorHex: '#6c6860', radiusKm: Math.max(1, Math.round(phoebeRadius / 1000)) });
+        opts.addToScene(phoebe.root);
       }
 
       const pluto = planets.get('Pluto');

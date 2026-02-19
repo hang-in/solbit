@@ -72,7 +72,24 @@ export function createSceneVisualHandlers(opts: {
   const applyAdaptiveTrailLengths = () => {
     if (!opts.cineParams.trail) return;
     opts.planets().forEach((p, name) => {
-      if (name === 'Moon' || name === 'Phobos' || name === 'Deimos' || name === 'Io' || name === 'Europa' || name === 'Ganymede' || name === 'Callisto') return;
+      if (
+        name === 'Moon' ||
+        name === 'Phobos' ||
+        name === 'Deimos' ||
+        name === 'Io' ||
+        name === 'Europa' ||
+        name === 'Ganymede' ||
+        name === 'Callisto' ||
+        name === 'Mimas' ||
+        name === 'Enceladus' ||
+        name === 'Tethys' ||
+        name === 'Dione' ||
+        name === 'Rhea' ||
+        name === 'Titan' ||
+        name === 'Hyperion' ||
+        name === 'Iapetus' ||
+        name === 'Phoebe'
+      ) return;
       p.setTrailLength(
         opts.engine.getScene(),
         getPlanetTrailLengthByMode({

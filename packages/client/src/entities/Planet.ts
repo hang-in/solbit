@@ -272,6 +272,15 @@ export class Planet {
       'Europa',
       'Ganymede',
       'Callisto',
+      'Mimas',
+      'Enceladus',
+      'Tethys',
+      'Dione',
+      'Rhea',
+      'Titan',
+      'Hyperion',
+      'Iapetus',
+      'Phoebe',
       'Charon'
     ]);
     const satelliteReliefByBody: Record<
@@ -358,6 +367,15 @@ export class Planet {
       Europa: '/textures/planets/europa/albedo.jpg',
       Ganymede: '/textures/planets/ganymede/albedo.jpg',
       Callisto: '/textures/planets/callisto/albedo.jpg',
+      Mimas: '/textures/planets/mimas/albedo.jpg',
+      Enceladus: '/textures/planets/enceladus/albedo.jpg',
+      Tethys: '/textures/planets/tethys/albedo.jpg',
+      Dione: '/textures/planets/dione/albedo.jpg',
+      Rhea: '/textures/planets/rhea/albedo.jpg',
+      Titan: '/textures/planets/titan/albedo.jpg',
+      Hyperion: '/textures/planets/callisto/albedo.jpg',
+      Iapetus: '/textures/planets/iapetus/albedo.jpg',
+      Phoebe: '/textures/planets/deimos/albedo.jpg',
       Charon: '/textures/planets/charon/albedo.jpg',
       Pluto: '/textures/planets/pluto/albedo.jpg',
       Mercury: '/textures/planets/mercury/albedo.jpg',
@@ -1063,6 +1081,15 @@ export class Planet {
         this.name === 'Europa' ||
         this.name === 'Ganymede' ||
         this.name === 'Callisto' ||
+        this.name === 'Mimas' ||
+        this.name === 'Enceladus' ||
+        this.name === 'Tethys' ||
+        this.name === 'Dione' ||
+        this.name === 'Rhea' ||
+        this.name === 'Titan' ||
+        this.name === 'Hyperion' ||
+        this.name === 'Iapetus' ||
+        this.name === 'Phoebe' ||
         this.name === 'Charon' ||
         this.name === 'Pluto' ||
         this.name === 'Mercury' ||

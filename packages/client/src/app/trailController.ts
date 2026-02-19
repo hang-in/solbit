@@ -32,7 +32,24 @@ export function createTrailController(params: {
   function reseedAllTrailsFromCurrentPose(): void {
     sun.pushTrailPoint(sun.mesh.position);
     getPlanets().forEach((p, name) => {
-      if (name === "Moon" || name === "Phobos" || name === "Deimos" || name === "Io" || name === "Europa" || name === "Ganymede" || name === "Callisto") return;
+      if (
+        name === "Moon" ||
+        name === "Phobos" ||
+        name === "Deimos" ||
+        name === "Io" ||
+        name === "Europa" ||
+        name === "Ganymede" ||
+        name === "Callisto" ||
+        name === "Mimas" ||
+        name === "Enceladus" ||
+        name === "Tethys" ||
+        name === "Dione" ||
+        name === "Rhea" ||
+        name === "Titan" ||
+        name === "Hyperion" ||
+        name === "Iapetus" ||
+        name === "Phoebe"
+      ) return;
       p.pushTrailPoint(p.root.position);
     });
   }
@@ -66,7 +83,24 @@ export function createTrailController(params: {
     );
 
     getPlanets().forEach((planet, name) => {
-      if (name === "Moon" || name === "Phobos" || name === "Deimos" || name === "Io" || name === "Europa" || name === "Ganymede" || name === "Callisto") return;
+      if (
+        name === "Moon" ||
+        name === "Phobos" ||
+        name === "Deimos" ||
+        name === "Io" ||
+        name === "Europa" ||
+        name === "Ganymede" ||
+        name === "Callisto" ||
+        name === "Mimas" ||
+        name === "Enceladus" ||
+        name === "Tethys" ||
+        name === "Dione" ||
+        name === "Rhea" ||
+        name === "Titan" ||
+        name === "Hyperion" ||
+        name === "Iapetus" ||
+        name === "Phoebe"
+      ) return;
       const len = getPlanetTrailLengthByMode({
         mode: frameParams.mode,
         name,

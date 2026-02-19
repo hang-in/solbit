@@ -759,6 +759,15 @@ function updateFocusedPlanetAxisGuide(bodyName: string) {
     "Europa",
     "Ganymede",
     "Callisto",
+    "Mimas",
+    "Enceladus",
+    "Tethys",
+    "Dione",
+    "Rhea",
+    "Titan",
+    "Hyperion",
+    "Iapetus",
+    "Phoebe",
     "Charon",
   ]);
   if (satelliteBodies.has(bodyName)) return;
@@ -807,6 +816,7 @@ function getFocusLabelTargets(bodyName: string) {
     Earth: ["Moon"],
     Mars: ["Phobos", "Deimos"],
     Jupiter: ["Io", "Europa", "Ganymede", "Callisto"],
+    Saturn: ["Mimas", "Enceladus", "Tethys", "Dione", "Rhea", "Titan", "Hyperion", "Iapetus", "Phoebe"],
     Pluto: ["Charon"],
   };
   const targets = [bodyName, ...(satellitesByBody[bodyName] ?? [])];

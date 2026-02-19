@@ -60,7 +60,24 @@ export function createMainGuiCallbacks(opts: {
       }
       else opts.sun.disableTrail(opts.engine.getScene());
       opts.planets().forEach((p) => {
-        if (p.name === 'Moon' || p.name === 'Phobos' || p.name === 'Deimos' || p.name === 'Io' || p.name === 'Europa' || p.name === 'Ganymede' || p.name === 'Callisto') return;
+        if (
+          p.name === 'Moon' ||
+          p.name === 'Phobos' ||
+          p.name === 'Deimos' ||
+          p.name === 'Io' ||
+          p.name === 'Europa' ||
+          p.name === 'Ganymede' ||
+          p.name === 'Callisto' ||
+          p.name === 'Mimas' ||
+          p.name === 'Enceladus' ||
+          p.name === 'Tethys' ||
+          p.name === 'Dione' ||
+          p.name === 'Rhea' ||
+          p.name === 'Titan' ||
+          p.name === 'Hyperion' ||
+          p.name === 'Iapetus' ||
+          p.name === 'Phoebe'
+        ) return;
         if (enabled) {
           p.enableTrail(
             opts.engine.getScene(),
