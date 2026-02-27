@@ -2,6 +2,7 @@
 
 [한국어 보기 (README_KR.md)](./README_KR.md)
 
+https://sol.d9ng.co.kr
 SOLBIT is a WebGPU-first solar system simulation project built with Three.js, with a synchronized server clock, cinematic rendering controls, and interactive camera modes for exploration.
 
 ![SOLBIT screenshot](./docs/screenshot.png)
